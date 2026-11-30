@@ -213,6 +213,23 @@ class TestFilesAndActions:
         asyncio.run(ui.preview(None))
         assert ui.dialogs[0][0] == "Input Error" and "Load a geometry" in ui.dialogs[0][1]
 
+    def test_an_error_behind_a_disabled_control_says_how_to_edit_it(self, tmp_path):
+        ui = make_ui(tmp_path)
+        ui.load(SHAPES["pause_after"])
+        change(ui, "analysis.n_bootstrap", "50")
+        change(ui, "dynamics_switch", False)
+        assert ui.w_analysis_n_bootstrap.enabled is False
+        message = "analysis.n_bootstrap = 50 must be >= 100"
+        assert message in gi.check(ui.collect(), machine=(None, None)).errors   # check()'s wording
+        asyncio.run(ui.preview(None))
+        asyncio.run(ui.save_input(None))
+        line = f"- {message}{gb.DISABLED_HINT}"
+        assert [d[1] for d in ui.dialogs] == [line, line]
+        assert gb.DISABLED_HINT == " (switch on 'Include the [dynamics] table' to edit it)"
+        change(ui, "dynamics_switch", True)
+        asyncio.run(ui.preview(None))
+        assert ui.dialogs[-1][1] == f"- {message}"
+
     def test_preview_fills_the_preview_tab(self, tmp_path):
         ui = make_ui(tmp_path)
         ui.load(SHAPES["pause_after"])

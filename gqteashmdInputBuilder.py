@@ -52,6 +52,10 @@ TRIPLET_NOTE = ("With triplets, gqteashmd's dynamics needs coupling = overlap, "
                 "gradient_transformation = none, hopping sharc or none and ekin_correction = "
                 "parallel_vel (PySCF 2.14 gives no couplings between two triplets); the other "
                 "choices are not offered.")
+DISABLED_HINT = " (switch on 'Include the [dynamics] table' to edit it)"
+# The keys whose controls are disabled without [dynamics] (refresh_controls), by name and bare key
+# (gqteashmd's own wording names some by the bare key, such as 'fit_population = "quantum" ...').
+DYNAMICS_ONLY = tuple(k for k in gk.KEYS if k.table in ("dynamics", "analysis"))
 LOADED_GEOMETRY_QUESTION = (
     "{name} is the geometry file you loaded. Saving rewrites it as a single-structure XYZ written "
     "by the builder (other structures and its comment line are lost). Choose another File name "
@@ -618,6 +622,15 @@ class GqteashmdInputBuilderUI:
         return (self.stem_input.value or "").strip() or spec.value("project.name")
 
     @staticmethod
+    def _error_lines(spec: gi.GqteashmdJobSpec, errors: Sequence[str]) -> str:
+        """The errors for a dialog, one '- ' line each; without [dynamics] an error that names a
+        key whose control is disabled says how to edit it (check() keeps gqteashmd's wording)."""
+        def hidden(error: str) -> bool:
+            return not spec.include_dynamics and any(
+                k.name in error or error.startswith(f"{k.key} ") for k in DYNAMICS_ONLY)
+        return "\n".join(f"- {e}{DISABLED_HINT if hidden(e) else ''}" for e in errors)
+
+    @staticmethod
     def _warnings_text(checked: gi.Checked) -> str:
         return "\n".join(f"WARNING: {w}" for w in checked.warnings) if checked.warnings else \
             "No warnings."
@@ -651,7 +664,7 @@ class GqteashmdInputBuilderUI:
         spec = self.collect()
         checked = gi.check(spec, machine=self.machine or (None, None))
         if not checked.ok:
-            await self._show_error("Input Error", "\n".join(f"- {e}" for e in checked.errors))
+            await self._show_error("Input Error", self._error_lines(spec, checked.errors))
             return
         stem = self._stem(spec)
         self.preview_output.value = gi.toml_text(spec, stem)
@@ -663,7 +676,7 @@ class GqteashmdInputBuilderUI:
         spec = self.collect()
         checked = gi.check(spec, machine=self.machine or (None, None))
         if not checked.ok:
-            await self._show_error("Input Error", "\n".join(f"- {e}" for e in checked.errors))
+            await self._show_error("Input Error", self._error_lines(spec, checked.errors))
             return False
         stem = self._stem(spec)
         try:
