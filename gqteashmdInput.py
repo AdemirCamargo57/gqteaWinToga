@@ -860,16 +860,24 @@ def output_paths(folder, stem: str) -> Tuple[Path, Path]:
     return Path(text) / f"{stem}.toml", Path(text) / f"{stem}.xyz"
 
 
-def write_files(spec: GqteashmdJobSpec, folder, stem: str) -> Tuple[Path, Path, str]:
-    """Write <stem>.xyz and <stem>.toml (UTF-8, LF), then read the .toml back (spec 3.6)."""
+def geometry_text(molecule: Molecule, stem: str) -> str:
+    """The text of the <stem>.xyz that Save writes."""
+    return xyz_text(molecule, f"{stem}: written by the gqteaWinToga gqteashmd Input Builder")
+
+
+def write_files(spec: GqteashmdJobSpec, folder, stem: str, *,
+                write_xyz: bool = True) -> Tuple[Path, Path, str]:
+    """Write <stem>.xyz and <stem>.toml (UTF-8, LF), then read the .toml back (spec 3.6).
+    write_xyz=False leaves an existing <stem>.xyz alone (the window passes it when that file
+    already holds exactly geometry_text)."""
     if spec.molecule is None:
         raise ValueError("Load a geometry first: the .xyz file is written from it")
     toml_path, xyz_path = output_paths(folder, stem)
     text = toml_text(spec, toml_path.stem)
-    xyz = xyz_text(spec.molecule, f"{toml_path.stem}: written by the gqteaWinToga gqteashmd "
-                                  "Input Builder")
+    xyz = geometry_text(spec.molecule, toml_path.stem)
     try:
-        xyz_path.write_text(xyz, encoding="utf-8", newline="\n")
+        if write_xyz:
+            xyz_path.write_text(xyz, encoding="utf-8", newline="\n")
         toml_path.write_text(text, encoding="utf-8", newline="\n")
     except OSError as exc:
         raise ValueError(f"Cannot write {toml_path.name}: {exc}") from exc

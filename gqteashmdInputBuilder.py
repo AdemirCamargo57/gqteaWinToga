@@ -10,6 +10,7 @@ written only when a value changes (the Gaussian 16 Input Builder's rules).
 Spec: docs/superpowers/specs/2026-11-30-gqteashmd-input-builder-design.md; plan rulings PR1-PR6.
 """
 import asyncio
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -51,12 +52,28 @@ TRIPLET_NOTE = ("With triplets, gqteashmd's dynamics needs coupling = overlap, "
                 "gradient_transformation = none, hopping sharc or none and ekin_correction = "
                 "parallel_vel (PySCF 2.14 gives no couplings between two triplets); the other "
                 "choices are not offered.")
+LOADED_GEOMETRY_QUESTION = (
+    "{name} is the geometry file you loaded. Saving rewrites it as a single-structure XYZ written "
+    "by the builder (other structures and its comment line are lost). Choose another File name "
+    "(stem) or Output folder to keep it. Replace it?")
 
 
 def _assign(widget, attr: str, value) -> None:
     """Write a widget property only when it changes (on WinForms every write re-lays out the window)."""
     if getattr(widget, attr, None) != value:
         setattr(widget, attr, value)
+
+
+def _same_file(a, b) -> bool:
+    """Whether two paths name the same file (resolved; case-insensitive on Windows)."""
+    return os.path.normcase(str(Path(a).resolve())) == os.path.normcase(str(Path(b).resolve()))
+
+
+def _file_bytes(path) -> Optional[bytes]:
+    try:
+        return Path(path).read_bytes()
+    except OSError:
+        return None
 
 
 def _item_names(selection) -> List[str]:
@@ -79,6 +96,7 @@ class GqteashmdInputBuilderUI:
     def _init_state(self):
         """Everything but widgets (shared with the headless tests)."""
         self.molecule: Optional[gi.Molecule] = None
+        self.geometry_path: Optional[Path] = None      # the structure file the molecule came from
         self.saved: Optional[Tuple[Path, str]] = None
         self.machine: Optional[Tuple[Optional[int], Optional[int]]] = None
         self.pause_switches: Dict[str, object] = {}
@@ -532,6 +550,7 @@ class GqteashmdInputBuilderUI:
         path = Path(path)
         molecule, charge, multiplicity, notes = gi.load_molecule(path)
         self.molecule = molecule
+        self.geometry_path = path.resolve()
         self._syncing = True
         try:
             if charge is not None:
@@ -566,6 +585,8 @@ class GqteashmdInputBuilderUI:
         path = Path(path)
         reopened = gi.read_toml_file(path)
         problems = reopened.problems + self.load(reopened.spec)
+        self.geometry_path = ((path.parent / reopened.geometry).resolve()
+                              if reopened.spec.molecule is not None else None)
         self._syncing = True
         try:
             _assign(self.output_dir_input, "value", str(path.resolve().parent))
@@ -625,13 +646,26 @@ class GqteashmdInputBuilderUI:
         except ValueError as exc:
             await self._show_error("Save Error", str(exc))
             return False
-        existing = [p.name for p in (toml_path, xyz_path) if p.exists()]
-        if existing and not await self._confirm(
-                "Replace Files?", f"{', '.join(existing)} already exist in {toml_path.parent}. "
-                                  "Replace them?"):
-            return False
+        write_xyz = True
+        existing = [toml_path.name] if toml_path.exists() else []
+        if self.geometry_path is not None and _same_file(xyz_path, self.geometry_path):
+            # Save would write onto the geometry file the user loaded.
+            if _file_bytes(xyz_path) == gi.geometry_text(spec.molecule, stem).encode("utf-8"):
+                write_xyz = False
+            elif not await self._confirm("Replace the Loaded Geometry?",
+                                         LOADED_GEOMETRY_QUESTION.format(name=xyz_path.name)):
+                return False
+        elif xyz_path.exists():
+            existing.append(xyz_path.name)
+        if existing:
+            files = (f"{existing[0]} already exists" if len(existing) == 1 else
+                     f"{', '.join(existing)} already exist")
+            if not await self._confirm("Replace Files?", f"{files} in {toml_path.parent}. Replace "
+                                                         f"{'it' if len(existing) == 1 else 'them'}?"):
+                return False
         try:
-            toml_path, xyz_path, text = gi.write_files(spec, toml_path.parent, stem)
+            toml_path, xyz_path, text = gi.write_files(spec, toml_path.parent, stem,
+                                                       write_xyz=write_xyz)
         except ValueError as exc:
             await self._show_error("Write Error", str(exc))
             return False

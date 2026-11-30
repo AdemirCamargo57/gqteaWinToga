@@ -238,6 +238,70 @@ class TestFilesAndActions:
         assert asyncio.run(ui.save_input(None)) is False
         assert (tmp_path / "water.toml").read_text() == "mine"
 
+    def test_the_replace_question_names_one_or_two_files(self, tmp_path):
+        ui = make_ui(tmp_path)
+        ui.load(SHAPES["pause_after"])
+        ui.stem_input.value = "water"
+        (tmp_path / "water.toml").write_text("mine")
+        ui.answers = [False]
+        asyncio.run(ui.save_input(None))
+        assert ui.dialogs[-1] == ("Replace Files?", f"water.toml already exists in {tmp_path}. "
+                                                    "Replace it?")
+        (tmp_path / "water.xyz").write_text("mine")
+        ui.answers = [False]
+        asyncio.run(ui.save_input(None))
+        assert ui.dialogs[-1] == ("Replace Files?", f"water.toml, water.xyz already exist in "
+                                                    f"{tmp_path}. Replace them?")
+
+    TWO_FRAMES = ("3\nframe one\nO 0 0 0.1173\nH 0 0.7572 -0.4692\nH 0 -0.7572 -0.4692\n"
+                  "3\nframe two\nO 0 0 0.2\nH 0 0.7572 -0.4692\nH 0 -0.7572 -0.4692\n")
+
+    def _loaded(self, tmp_path, file_name, text):
+        source = tmp_path / file_name
+        source.write_bytes(text.encode("utf-8"))
+        ui = make_ui(tmp_path)
+        ui.load(SHAPES["pause_after"])
+        ui.apply_geometry_file(source)
+        ui.stem_input.value = "water"
+        return ui, source
+
+    def test_save_asks_before_rewriting_the_loaded_geometry_file(self, tmp_path):
+        ui, source = self._loaded(tmp_path, "water.xyz", self.TWO_FRAMES)
+        ui.answers = [False]
+        assert asyncio.run(ui.save_input(None)) is False
+        assert ui.dialogs == [("Replace the Loaded Geometry?", gb.LOADED_GEOMETRY_QUESTION.format(
+            name="water.xyz"))]
+        assert "water.xyz is the geometry file you loaded" in ui.dialogs[0][1]
+        assert source.read_bytes() == self.TWO_FRAMES.encode("utf-8")
+        assert not (tmp_path / "water.toml").exists()
+        ui.answers = [True]
+        assert asyncio.run(ui.save_input(None)) is True
+        assert source.read_text(encoding="utf-8") == gi.geometry_text(WATER, "water")
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows file names ignore case")
+    def test_the_loaded_geometry_is_recognised_whatever_its_case(self, tmp_path):
+        ui, source = self._loaded(tmp_path, "Water.xyz", self.TWO_FRAMES)
+        ui.answers = [False]
+        assert asyncio.run(ui.save_input(None)) is False
+        assert ui.dialogs[0][0] == "Replace the Loaded Geometry?"
+        assert source.read_bytes() == self.TWO_FRAMES.encode("utf-8")
+
+    def test_an_identical_loaded_geometry_is_not_rewritten(self, tmp_path):
+        import os
+        ui, source = self._loaded(tmp_path, "water.xyz", gi.geometry_text(WATER, "water"))
+        os.utime(source, ns=(10**18, 10**18))
+        assert asyncio.run(ui.save_input(None)) is True
+        assert ui.dialogs == [] and source.stat().st_mtime_ns == 10**18
+        assert (tmp_path / "water.toml").is_file()
+
+    def test_saving_a_reopened_input_leaves_its_geometry_file_alone(self, tmp_path):
+        gi.write_files(SHAPES["h2cs_soc_dynamics"], tmp_path, "h2cs")
+        ui = make_ui(tmp_path)
+        ui.apply_input_file(tmp_path / "h2cs.toml")
+        assert asyncio.run(ui.save_input(None)) is True
+        assert ui.dialogs == [("Replace Files?", f"h2cs.toml already exists in {tmp_path}. "
+                                                 "Replace it?")]
+
     def test_open_input_restores_the_form(self, tmp_path):
         gi.write_files(SHAPES["h2cs_soc_dynamics"], tmp_path, "h2cs")
         ui = make_ui(tmp_path)
