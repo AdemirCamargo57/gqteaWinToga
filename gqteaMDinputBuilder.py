@@ -51,7 +51,9 @@ class GqteaMDInputBuilder:
         "such as /usr/local/g16/g16.\n"
         "- gqteaMD supports command, route, charge, multiplicity, nproc, memory, chk, and workdir.\n"
         "- gqteaMD automatically adds Force and NoSymm to the route if missing.\n"
-        "- gqteaMD currently creates per-step checkpoint files automatically.\n"
+        "- gqteaMD creates per-step checkpoint files automatically (or uses the chk file given).\n"
+        "- reuse_guess (default true) starts each SCF after the first from the previous step's orbitals "
+        "(Guess=Read with %OldChk), saving SCF cycles; set false for Gaussian 03 or to start every SCF fresh.\n"
         "- The default trajectory is TRAJEC.xyz and the default log is <xyzname>_gqteaMD.log.\n"
         "- gqteaMD rewrites GEOMETRY at every calculation step with symbol, positions, velocities, and forces.\n"
         "- resume_from_RESTART resumes directly from RESTART.\n"
@@ -293,6 +295,8 @@ class GqteaMDInputBuilder:
                 lines.append(f"chk = {self.toml_string(chk_file)}")
             workdir = (payload.get("gaussian_workdir", "") or "").strip() or "gaussian_steps"
             lines.append(f"workdir = {self.toml_string(workdir)}")
+            reuse_guess = self.parse_bool(payload.get("gaussian_reuse_guess", "true"))
+            lines.append(f"reuse_guess = {str(reuse_guess).lower()}")
         elif force_type == "classical":
             cutoff = self.parse_float(payload.get("classical_cutoff_angstrom", ""), "Classical cutoff", required=False)
             if cutoff is not None:
@@ -698,8 +702,14 @@ class GqteaMDInputBuilderUI:
             self.gaussian_memory_input = self.make_text_row(
                 self.force_options_container,
                 "Memory",
-                "Optional, e.g. 1500MB for 32-bit Gaussian or 4GB for 64-bit Gaussian",
+                "Optional, e.g. 4GB",
                 "",
+            )
+            self.gaussian_reuse_guess_selection = self.make_selection_row(
+                self.force_options_container,
+                "Reuse SCF guess",
+                self.builder.BOOL_CHOICES,
+                "true",
             )
             self.on_gaussian_choice_change(None)
         elif force_type == "xtb":
@@ -970,6 +980,7 @@ class GqteaMDInputBuilderUI:
             payload["gaussian_workdir"] = self.gaussian_workdir_input.value or "gaussian_steps"
             payload["gaussian_chk"] = self.gaussian_chk_input.value or ""
             payload["gaussian_memory"] = self.gaussian_memory_input.value or ""
+            payload["gaussian_reuse_guess"] = self.gaussian_reuse_guess_selection.value or "true"
         elif force_type == "classical":
             payload["classical_cutoff_angstrom"] = self.classical_cutoff_input.value or ""
             payload["classical_exclude_bonded"] = self.classical_exclude_bonded_selection.value or "true"
