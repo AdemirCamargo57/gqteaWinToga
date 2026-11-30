@@ -402,6 +402,37 @@ class TestFilesAndActions:
         asyncio.run(ui.validate_with_gqteashmd(None))
         assert ui.dialogs[-1][0] == "Save First?"
 
+    @staticmethod
+    def _boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    def test_an_unexpected_error_in_preview_is_shown(self, tmp_path, monkeypatch):
+        ui = make_ui(tmp_path)
+        ui.load(SHAPES["pause_after"])
+        monkeypatch.setattr(gi, "toml_text", self._boom)
+        asyncio.run(ui.preview(None))
+        assert ui.dialogs == [("Preview Error", "RuntimeError: boom")]
+        assert ui.status_label.text == "Preview failed: boom"
+
+    def test_an_unexpected_error_in_save_is_shown(self, tmp_path, monkeypatch):
+        ui = make_ui(tmp_path)
+        ui.load(SHAPES["pause_after"])
+        monkeypatch.setattr(gi, "write_files", self._boom)
+        assert asyncio.run(ui.save_input(None)) is False
+        assert ui.dialogs == [("Save Error", "RuntimeError: boom")]
+        assert ui.status_label.text == "Save failed: boom" and ui.saved is None
+
+    def test_an_unexpected_error_in_validate_is_shown(self, tmp_path, monkeypatch):
+        ui = make_ui(tmp_path)
+        ui.load(SHAPES["pause_after"])
+        asyncio.run(ui.save_input(None))
+        monkeypatch.setattr(gi, "wsl_executable", lambda: "wsl.exe")
+        monkeypatch.setattr(gi, "run_validate", self._boom)
+        asyncio.run(ui.validate_with_gqteashmd(None))
+        assert ui.dialogs == [("Validate Error", "RuntimeError: boom")]
+        assert ui.status_label.text == "Validate failed: boom"
+        assert ui.validate_button.enabled is True
+
     def test_validate_without_wsl(self, tmp_path, monkeypatch):
         ui = make_ui(tmp_path)
         monkeypatch.setattr(gi, "wsl_executable", lambda: None)

@@ -622,7 +622,32 @@ class GqteashmdInputBuilderUI:
         return "\n".join(f"WARNING: {w}" for w in checked.warnings) if checked.warnings else \
             "No warnings."
 
+    async def _unexpected(self, action: str, exc: Exception) -> None:
+        """A handler's last resort: nothing escapes silently and the status line is not left
+        on a stale 'Running...'."""
+        self._status(f"{action} failed: {exc}")
+        await self._show_error(f"{action} Error", f"{type(exc).__name__}: {exc}")
+
     async def preview(self, widget):
+        try:
+            await self._preview()
+        except Exception as exc:
+            await self._unexpected("Preview", exc)
+
+    async def save_input(self, widget) -> bool:
+        try:
+            return await self._save_input()
+        except Exception as exc:
+            await self._unexpected("Save", exc)
+            return False
+
+    async def validate_with_gqteashmd(self, widget):
+        try:
+            await self._validate_with_gqteashmd(widget)
+        except Exception as exc:
+            await self._unexpected("Validate", exc)
+
+    async def _preview(self):
         spec = self.collect()
         checked = gi.check(spec, machine=self.machine or (None, None))
         if not checked.ok:
@@ -634,7 +659,7 @@ class GqteashmdInputBuilderUI:
         self.tabs.current_tab = PREVIEW_TAB
         self._status(f"Preview of {stem}.toml (not saved yet).")
 
-    async def save_input(self, widget) -> bool:
+    async def _save_input(self) -> bool:
         spec = self.collect()
         checked = gi.check(spec, machine=self.machine or (None, None))
         if not checked.ok:
@@ -699,7 +724,7 @@ class GqteashmdInputBuilderUI:
             return True
         return not (_same_file(toml_path, self.saved[0]) and (text, xyz) == self.saved[1:])
 
-    async def validate_with_gqteashmd(self, widget):
+    async def _validate_with_gqteashmd(self, widget):
         if gi.wsl_executable() is None:
             await self._show_error("WSL Not Found", "wsl.exe was not found: the gqteashmd check needs "
                                                     "WSL with gqteashmd installed. The builder's own "

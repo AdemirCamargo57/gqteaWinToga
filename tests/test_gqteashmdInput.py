@@ -427,6 +427,13 @@ class TestFiles:
         assert lines[0] == "3" and lines[2].split()[0] == "O"
         assert float(lines[2].split()[3]) == pytest.approx(0.1173)
 
+    def test_a_failed_read_back_is_a_value_error(self, tmp_path, monkeypatch):
+        def refuse(self, *args, **kwargs):
+            raise PermissionError("locked by another program")
+        monkeypatch.setattr(Path, "read_text", refuse)
+        with pytest.raises(ValueError, match="water.toml.*locked by another program"):
+            gi.write_files(SHAPES["pause_after"], tmp_path, "water")
+
     def test_bad_names_and_folders(self, tmp_path):
         with pytest.raises(ValueError, match="may contain only"):
             gi.output_paths(tmp_path, "a b")

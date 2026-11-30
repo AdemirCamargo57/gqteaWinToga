@@ -879,9 +879,10 @@ def write_files(spec: GqteashmdJobSpec, folder, stem: str, *,
         if write_xyz:
             xyz_path.write_text(xyz, encoding="utf-8", newline="\n")
         toml_path.write_text(text, encoding="utf-8", newline="\n")
-    except OSError as exc:
-        raise ValueError(f"Cannot write {toml_path.name}: {exc}") from exc
-    back = read_toml_text(toml_path.read_text(encoding="utf-8"), toml_path.name)
+        written = toml_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"Cannot write or read back {toml_path.name}: {exc}") from exc
+    back = read_toml_text(written, toml_path.name)
     ours, theirs = comparable(spec), comparable(back.spec)
     differences = [name for name in ours if ours[name] != theirs.get(name)] + back.problems
     if differences:
