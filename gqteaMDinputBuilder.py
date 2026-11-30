@@ -78,6 +78,7 @@ class GqteaMDInputBuilder:
         "- xTB energies are used in eV and forces in eV/angstrom, matching gqteaMD internal units.\n"
         "- Typical settings include method, charge, multiplicity, accuracy, electronic_temperature, max_iterations, and solvent.\n"
         "- omp_num_threads sets OMP_NUM_THREADS and MKL_NUM_THREADS for xTB.\n"
+        "- GFN0-xTB needs the xtb executable (command set): xtb-python cannot run it.\n"
         "- use_unwrapped_positions should usually remain true to avoid passing broken molecules across periodic boundaries."
     )
 
