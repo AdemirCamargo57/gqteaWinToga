@@ -372,6 +372,33 @@ class TestReopening:
         assert back.spec.value("dynamics.hopping") == "sharc"          # the default is kept
         assert back.spec.value("dynamics.tmax_fs") == "10.0" and back.spec.include_dynamics
 
+    def test_invalid_list_entries_are_left_out_one_problem_each(self):
+        text = gi.toml_text(SHAPES["pause_after"], "p")
+        text = text.replace('pause_after = ["selection", "dynamics"]',
+                            'pause_after = ["selektion", "dynamics"]')
+        text = text.replace("[selection]\n", '[selection]\nstates = ["S0", "s2", "S2"]\n')
+        text = text.replace("[analysis]\n", '[analysis]\nfit_states = ["T1"]\n')
+        back = gi.read_toml_text(text)
+        assert back.spec.pause_after == ("dynamics",)
+        assert back.spec.states == ("S2",) and back.spec.fit_states == ()
+        assert back.problems == [
+            "[workflow] pause_after: 'selektion' is not a stage (one of "
+            + ", ".join(gk.STAGE_NAMES) + "); it is left out",
+            "[selection] states: 'S0' is not an excited singlet label (S1, S2, ...); it is left out",
+            "[selection] states: 'S2' is listed twice; the second is left out",
+            "[analysis] fit_states: 'T1' is not an excited singlet label (S1, S2, ...); it is "
+            "left out"]
+        assert errors(gi.changed(back.spec, molecule=WATER)) == []
+
+    def test_an_empty_state_list_is_a_problem_and_reads_as_unset(self):
+        text = gi.toml_text(SHAPES["pause_after"], "p").replace(
+            "[selection]\n", "[selection]\nstates = []\n")
+        back = gi.read_toml_text(text)
+        assert back.spec.states == ()
+        assert back.problems == ["[selection] states = [] is empty, which gqteashmd refuses; it "
+                                 "is left out (unset: all excited singlets are candidates)"]
+        assert gi.read_toml_text(gi.toml_text(SHAPES["water_cis_no_dynamics"], "w")).problems == []
+
     def test_missing_required_keys_read_blank(self):
         back = gi.read_toml_text("[project]\nname = 'w'\n")
         assert back.spec.value("resources.total_cores") == ""

@@ -212,6 +212,21 @@ class TestFilesAndActions:
         assert gi.comparable(ui.collect()) == gi.comparable(SHAPES["h2cs_soc_dynamics"])
         assert ui.stem_input.value == "h2cs" and ui.molecule.formula == "SCH2"
 
+    def test_invalid_reopened_list_entries_are_listed_and_leave_save_possible(self, tmp_path):
+        gi.write_files(SHAPES["pause_after"], tmp_path, "bad")
+        path = tmp_path / "bad.toml"
+        text = path.read_text(encoding="utf-8").replace(
+            'pause_after = ["selection", "dynamics"]', 'pause_after = ["selektion"]')
+        text = text.replace("[selection]\n", '[selection]\nstates = ["S0", "T1"]\n')
+        path.write_text(text, encoding="utf-8", newline="\n")
+        ui = make_ui(tmp_path)
+        problems = ui.apply_input_file(path)
+        assert [p.split(":")[1].split("'")[1] for p in problems] == ["selektion", "S0", "T1"]
+        assert all(p.endswith("it is left out") for p in problems)
+        assert gi.check(ui.collect(), machine=(None, None)).errors == []
+        ui.stem_input.value = "fixed"
+        assert asyncio.run(ui.save_input(None)) is True
+
     def test_validate_saves_first_then_shows_gqteashmd(self, tmp_path, monkeypatch):
         ui = make_ui(tmp_path)
         ui.load(SHAPES["pause_after"])

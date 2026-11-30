@@ -681,6 +681,8 @@ KNOWN_TABLES = ("project", "molecule", "resources", "execution", "workflow", "el
                 "analysis")
 _LIST_FIELDS = {"selection.states": "states", "analysis.fit_states": "fit_states",
                 "workflow.pause_after": "pause_after"}
+_EMPTY_LIST_MEANS = {"selection.states": "all excited singlets are candidates",
+                     "analysis.fit_states": "gqteashmd's default fitted states"}
 
 
 @dataclass
@@ -746,8 +748,7 @@ def read_toml_text(text: str, name: str = "the input") -> Reopened:
                     problems.append(f"{where} is not a file name")
             elif k.kind in (gk.STATES, gk.STAGES):
                 if isinstance(value, list) and all(isinstance(s, str) for s in value):
-                    cleaned = [s.strip().upper() if k.kind == gk.STATES else s.strip() for s in value]
-                    lists[_LIST_FIELDS[k.name]] = tuple(cleaned)
+                    lists[_LIST_FIELDS[k.name]] = read_list(table_name, k, value)
                 else:
                     problems.append(f"{where} is not a list of names; it is left out")
             elif k.kind == gk.WINDOW:
@@ -763,6 +764,29 @@ def read_toml_text(text: str, name: str = "the input") -> Reopened:
                 except ValueError:
                     choices = f" (one of {', '.join(k.choices)})" if k.choices else ""
                     problems.append(f"{where} is not a valid {k.kind}{choices}; the default is kept")
+
+    def read_list(table_name: str, k: gk.KeySpec, value: List[str]) -> Tuple[str, ...]:
+        """The valid entries: stage names (pause_after) or excited-singlet labels, upper-cased;
+        every other entry and a repeat is left out with a problem."""
+        if not value and k.kind == gk.STATES:
+            problems.append(f"[{table_name}] {k.key} = [] is empty, which gqteashmd refuses; it "
+                            f"is left out (unset: {_EMPTY_LIST_MEANS[k.name]})")
+            return ()
+        kept: List[str] = []
+        for entry in value:
+            entry = entry.strip().upper() if k.kind == gk.STATES else entry.strip()
+            where = f"[{table_name}] {k.key}: '{entry}'"
+            if k.kind == gk.STAGES and entry not in gk.STAGE_NAMES:
+                problems.append(f"{where} is not a stage (one of {', '.join(gk.STAGE_NAMES)}); "
+                                "it is left out")
+            elif k.kind == gk.STATES and not STATE_LABEL.match(entry):
+                problems.append(f"{where} is not an excited singlet label (S1, S2, ...); it is "
+                                "left out")
+            elif entry in kept:
+                problems.append(f"{where} is listed twice; the second is left out")
+            else:
+                kept.append(entry)
+        return tuple(kept)
 
     def read_stages(value: Any) -> None:
         if not isinstance(value, dict):
