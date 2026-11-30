@@ -197,6 +197,17 @@ class TestFilesAndActions:
         assert any("multiplicity 2" in n for n in notes)
         assert ui.w_molecule_multiplicity.value == "1"
 
+    @pytest.mark.parametrize("file_name, name", [("água.xyz", "_gua"), ("ăâ.xyz", "molecule"),
+                                                 ("my water.xyz", "my_water")])
+    def test_the_name_from_a_file_name_is_ascii(self, tmp_path, file_name, name):
+        ui = make_ui(tmp_path)
+        source = tmp_path / file_name
+        source.write_text(gi.xyz_text(WATER, "w"), encoding="utf-8")
+        ui.apply_geometry_file(source)
+        assert ui.w_project_name.value == name and ui.stem_input.value == name
+        assert gi.NAME_PATTERN.match(ui.w_project_name.value)
+        assert not any("project.name" in e for e in gi.check(ui.collect(), machine=(None, None)).errors)
+
     def test_preview_errors_go_to_a_dialog(self, tmp_path):
         ui = make_ui(tmp_path)
         asyncio.run(ui.preview(None))

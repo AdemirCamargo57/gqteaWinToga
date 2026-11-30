@@ -44,6 +44,7 @@ CONTROL_ATTRIBUTES = ("stem_input", "output_dir_input", "dynamics_switch", "wind
 TAB_TITLES = tuple(title for title, _ in gk.TABS) + ("Preview", "Help")
 PREVIEW_TAB = TAB_TITLES.index("Preview")
 DEFAULT_NAME = gk.BY_NAME["project.name"].default
+FALLBACK_NAME = "molecule"      # a geometry file name with no ASCII letter or digit
 RUNS_DIR = "~/gqteashmd-runs/"
 MAX_STATE_SWITCHES = 30
 TRIPLET_NOTE = ("With triplets, gqteashmd's dynamics needs coupling = overlap, "
@@ -544,13 +545,17 @@ class GqteashmdInputBuilderUI:
                          "closed-shell singlets only, so multiplicity stays 1.")
         name_widget = getattr(self, widget_attr("project.name"))
         if (name_widget.value or "").strip() == DEFAULT_NAME:
-            name = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in path.stem)
+            # ASCII only: project.name and the file name allow letters, digits and _ . -
+            name = "".join(ch if (ch.isascii() and ch.isalnum()) or ch in "._-" else "_"
+                           for ch in path.stem)
+            if not any(ch.isalnum() for ch in name):
+                name = FALLBACK_NAME
             self._syncing = True
             try:
-                _assign(name_widget, "value", name or DEFAULT_NAME)
+                _assign(name_widget, "value", name)
             finally:
                 self._syncing = False
-            self._follow_name(name or DEFAULT_NAME)
+            self._follow_name(name)
         self.refresh()
         self._status(f"Geometry loaded from {path.name}: {molecule.formula}, "
                      f"{len(molecule.atoms)} atoms.")
