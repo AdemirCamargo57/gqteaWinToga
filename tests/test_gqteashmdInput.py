@@ -174,6 +174,16 @@ class TestCrossFieldRules:
                   "electronic.triplets = 2100 exceeds the 2080 triplet states of CAS(2,65)")
         assert not any("exceeds" in e for e in errors(gi.changed(base, {"electronic.singlets": "2145"})))
 
+    @pytest.mark.parametrize("ncas, nelecas", [("2", "-2"), ("100", "-2"), ("0", "0"),
+                                               ("-1", "-2")])
+    def test_out_of_range_active_spaces_are_reported_not_raised(self, ncas, nelecas):
+        """Typing a negative count reaches check() on every keystroke: it must not raise."""
+        spec = gi.changed(shape("e", ETHYLENE_CASSCF, molecule=ETHYLENE),
+                          {"electronic.casscf.ncas": ncas, "electronic.casscf.nelecas": nelecas})
+        found = errors(spec)
+        assert any("electronic.casscf." in e for e in found)
+        assert not any("states of CAS" in e for e in found)
+
     def test_nelecas_at_most_twice_ncas(self):
         spec = gi.changed(shape("e", ETHYLENE_CASSCF, molecule=ETHYLENE),
                           {"electronic.casscf.nelecas": "6"})

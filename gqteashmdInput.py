@@ -358,7 +358,8 @@ def _electronic_problems(v: Dict[str, Any]) -> List[str]:
                         "(use 'hf' for CIS/TDHF)")
     if method == "casscf":
         ncas, nel = v.get("electronic.casscf.ncas"), v.get("electronic.casscf.nelecas")
-        if ncas is not None and nel is not None:
+        # Below gqteashmd's bounds (>= 1) the range check reports it; the counts would raise.
+        if ncas is not None and nel is not None and ncas >= 1 and nel >= 1:
             if nel % 2:
                 problems.append("electronic.casscf.nelecas must be even for singlet states")
             if nel > 2 * ncas:
