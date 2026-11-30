@@ -1,0 +1,248 @@
+"""gqteashmdInput: the spec, the checks, the TOML text, reopening, the files and the WSL helpers."""
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import gqteashmdInput as gi
+import gqteashmdKeywords as gk
+from gqteashmd_shapes import (AMMONIA, ETHYLENE, ETHYLENE_CASSCF, NEGATIVES, SHAPES, WATER,
+                              WATER_CIS, shape)
+
+SRC = Path(__file__).resolve().parents[1]
+NO_MACHINE = (None, None)
+
+
+def errors(spec):
+    return gi.check(spec, machine=NO_MACHINE).errors
+
+
+def warnings(spec):
+    return gi.check(spec, machine=NO_MACHINE).warnings
+
+
+def one_error(spec, fragment):
+    found = [e for e in errors(spec) if fragment in e]
+    assert found, f"no error with {fragment!r} in {errors(spec)}"
+    return found[0]
+
+
+class TestSpec:
+    def test_defaults_hold_every_scalar_key_as_text(self):
+        spec = gi.defaults(cores=6)
+        assert set(spec.values) == {k.name for k in gi.SCALARS}
+        assert spec.value("resources.total_cores") == "6"
+        assert spec.value("dynamics.dt_fs") == "0.5"
+        assert spec.value("electronic.scf_conv_tol") == "1e-10"
+        assert spec.value("optimize.enabled") == "true"
+        assert spec.value("dynamics.stop_after_s0_fs") == ""
+        assert spec.include_dynamics and spec.molecule is None
+
+    def test_scalars_leave_out_lists_geometry_and_overrides(self):
+        kinds = {k.kind for k in gi.SCALARS}
+        assert not kinds & {gk.STATES, gk.STAGES, gk.WINDOW, gk.GEOMETRY}
+        assert all(k.table != "resources.stages" for k in gi.SCALARS)
+
+    def test_changed_replaces_values_and_fields(self):
+        spec = gi.changed(gi.defaults(cores=8), {"dynamics.dt_fs": "0.25"}, states=("S1",))
+        assert spec.value("dynamics.dt_fs") == "0.25" and spec.states == ("S1",)
+        assert gi.defaults(cores=8).value("dynamics.dt_fs") == "0.5"
+
+    def test_formula(self):
+        assert WATER.formula == "OH2" and ETHYLENE.formula == "C2H4"
+
+
+class TestShapes:
+    @pytest.mark.parametrize("name", sorted(SHAPES))
+    def test_every_shape_passes_the_checks(self, name):
+        assert errors(SHAPES[name]) == []
+
+    @pytest.mark.parametrize("name, spec, fragment", NEGATIVES, ids=[n[0] for n in NEGATIVES])
+    def test_every_negative_is_refused_by_the_builder(self, name, spec, fragment):
+        one_error(spec, fragment)
+
+
+class TestSingleValues:
+    def test_a_required_blank(self):
+        spec = gi.changed(shape("w", WATER_CIS), {"resources.total_cores": ""})
+        assert "resources.total_cores is required" in errors(spec)
+
+    def test_a_blank_key_with_a_default_names_it(self):
+        spec = gi.changed(shape("w", WATER_CIS), {"dynamics.dt_fs": ""})
+        assert "dynamics.dt_fs is required (default 0.5)" in errors(spec)
+
+    def test_an_optional_blank_is_unset(self):
+        spec = gi.changed(shape("w", WATER_CIS), {"dynamics.stop_after_s0_fs": ""})
+        values, parse_errors, _ = gi.parse_values(spec)
+        assert values["dynamics.stop_after_s0_fs"] is None and not parse_errors
+
+    @pytest.mark.parametrize("name, text, message", [
+        ("sampling.n_samples", "2.5", "sampling.n_samples must be an integer (got '2.5')"),
+        ("dynamics.dt_fs", "fast", "dynamics.dt_fs must be a number (got 'fast')"),
+        ("dynamics.dt_fs", "inf", "dynamics.dt_fs must be a finite number (got 'inf')"),
+        ("optimize.enabled", "yes", "optimize.enabled must be true or false (got 'yes')"),
+        ("dynamics.hopping", "tully",
+         "dynamics.hopping must be one of sharc, fssh, none (got 'tully')"),
+    ])
+    def test_types(self, name, text, message):
+        assert message in errors(gi.changed(shape("w", WATER_CIS), {name: text}))
+
+    def test_an_integer_written_as_a_float_is_accepted(self):
+        values, _, _ = gi.parse_values(gi.changed(shape("w", WATER_CIS),
+                                                  {"sampling.n_samples": "20.0"}))
+        assert values["sampling.n_samples"] == 20
+
+    @pytest.mark.parametrize("name, text, message", [
+        ("electronic.overlap_norm_kept", "0.9",
+         "electronic.overlap_norm_kept = 0.9 must be > 0.9 and <= 1"),
+        ("dynamics.overlap_threshold", "1", "dynamics.overlap_threshold = 1 must be > 0 and < 1"),
+        ("resources.memory_mb_per_task", "50", "resources.memory_mb_per_task = 50 must be >= 100"),
+        ("electronic.grid_level", "10", "electronic.grid_level = 10 must be >= 0 and <= 9"),
+    ])
+    def test_ranges(self, name, text, message):
+        assert message in errors(gi.changed(shape("w", WATER_CIS), {name: text}))
+
+    def test_the_project_name_pattern(self):
+        one_error(gi.changed(shape("w", WATER_CIS), {"project.name": "a b"}),
+                  "project.name = 'a b' may contain only letters, digits and _ . -")
+
+    def test_keys_that_are_not_written_are_not_checked(self):
+        spec = gi.changed(shape("w", WATER_CIS), {"electronic.casscf.ncas": "x",
+                                                  "dynamics.dt_fs": "x"}, include_dynamics=False)
+        assert errors(spec) == []
+
+    @pytest.mark.parametrize("window, message", [
+        (("4", ""), "needs both the low and the high value"),
+        (("a", "b"), "must be two numbers"),
+        (("-1", "4"), "needs finite values with 0 <= lo < hi"),
+    ])
+    def test_the_energy_window(self, window, message):
+        one_error(gi.changed(shape("w", WATER_CIS), window=window), message)
+
+    def test_state_labels(self):
+        one_error(gi.changed(shape("w", WATER_CIS), states=("T1",)), "is not an excited singlet label")
+        one_error(gi.changed(shape("w", WATER_CIS), states=("S1", "S1")), "duplicate state S1")
+
+    def test_overrides(self):
+        spec = gi.changed(shape("w", WATER_CIS), overrides=(
+            gi.StageOverride("nonsense", "1"), gi.StageOverride("dynamics", "x"),
+            gi.StageOverride("sampling", "1"), gi.StageOverride("sampling", "1"),
+            gi.StageOverride("optimize")))
+        problems = errors(spec)
+        assert any("'nonsense' is not a stage" in p for p in problems)
+        assert any("resources.stages.dynamics.max_parallel_tasks must be an integer" in p
+                   for p in problems)
+        assert any("[resources.stages.sampling] appears twice" in p for p in problems)
+        assert not any("resources.stages.optimize" in p for p in problems)   # an empty row is ignored
+
+
+class TestCrossFieldRules:
+    def test_resources_with_the_factors(self):
+        message = one_error(NEGATIVES[0][1], "exceeds total_cores")
+        assert message == ("[resources]: max_parallel_tasks × threads_per_task = 2 × 2 = 4 exceeds "
+                           "total_cores = 2")
+
+    def test_an_override_merges_with_the_global_values(self):
+        spec = gi.changed(shape("w", WATER_CIS), {"resources.total_memory_mb": "4000"},
+                          overrides=(gi.StageOverride("excitations", "3"),))
+        one_error(spec, "[resources.stages.excitations]: max_parallel_tasks × memory_mb_per_task "
+                        "= 3 × 2000 = 6000 MB exceeds total_memory_mb = 4000")
+
+    def test_casscf_state_counts(self):
+        spec = gi.changed(shape("e", ETHYLENE_CASSCF, molecule=ETHYLENE), {"electronic.triplets": "2"},
+                          include_dynamics=False)
+        one_error(spec, "electronic.triplets = 2 exceeds the 1 triplet states of CAS(2,2)")
+
+    def test_nelecas_at_most_twice_ncas(self):
+        spec = gi.changed(shape("e", ETHYLENE_CASSCF, molecule=ETHYLENE),
+                          {"electronic.casscf.nelecas": "6"})
+        one_error(spec, "electronic.casscf.nelecas = 6 must be at most 2 × ncas = 4")
+
+    def test_dt_smaller_than_tmax(self):
+        one_error(gi.changed(shape("w", WATER_CIS), {"dynamics.tmax_fs": "0.5"}),
+                  "dynamics.dt_fs = 0.5 must be smaller than tmax_fs")
+
+    def test_parallel_nac_needs_nacdr(self):
+        one_error(gi.changed(shape("w", WATER_CIS), {"dynamics.ekin_correction": "parallel_nac"}),
+                  "dynamics.ekin_correction = 'parallel_nac' needs coupling = 'nacdr'")
+
+    def test_the_four_spin_orbit_rules(self):
+        spec = gi.changed(shape("e", ETHYLENE_CASSCF, molecule=ETHYLENE), {
+            "electronic.triplets": "1", "dynamics.coupling": "nacdr", "dynamics.hopping": "fssh",
+            "dynamics.ekin_correction": "parallel_nac"})
+        problems = errors(spec)
+        for fragment in ("dynamics.coupling = 'nacdr' is not available with [electronic] triplets = 1",
+                         "dynamics.gradient_transformation = 'ngt' is not available",
+                         "dynamics.hopping = 'fssh' does not work with spin-orbit coupling",
+                         "dynamics.ekin_correction = 'parallel_nac' does not work with spin-orbit"):
+            assert any(fragment in p for p in problems), fragment
+
+    def test_triplets_without_dynamics_are_fine(self):
+        spec = gi.changed(shape("e", ETHYLENE_CASSCF, molecule=ETHYLENE),
+                          {"electronic.triplets": "1"}, include_dynamics=False)
+        assert errors(spec) == []
+
+    def test_effective_charges_need_known_elements(self):
+        message = one_error(NEGATIVES[11][1], "effective nuclear charge")
+        assert "for N (available: H, C, O, S)" in message
+
+    def test_multiplicity_must_be_one(self):
+        one_error(gi.changed(shape("w", WATER_CIS), {"molecule.multiplicity": "3"}),
+                  "closed-shell singlet molecules only")
+
+
+class TestGeometryAndDirectory:
+    def test_a_geometry_is_needed(self):
+        one_error(gi.changed(shape("w", WATER_CIS), molecule=None), "Load a geometry")
+
+    def test_the_electron_rule(self):
+        one_error(gi.changed(shape("w", WATER_CIS), {"molecule.charge": "1"}),
+                  "inconsistent with 9 electrons")
+
+    def test_unknown_elements(self):
+        bad = gi.Molecule((("Xx", 0.0, 0.0, 0.0),), "x.xyz")
+        one_error(gi.changed(shape("w", WATER_CIS), molecule=bad), "unknown element(s): Xx")
+
+    @pytest.mark.parametrize("text, fragment", [
+        (r"C:\runs\water", "is a Windows path"),
+        ("/mnt/c/runs/water", "is on a Windows drive"),
+        ("/home/me/OneDrive - UEG/runs", "is under OneDrive"),
+    ])
+    def test_directories_gqteashmd_refuses(self, text, fragment):
+        one_error(gi.changed(shape("w", WATER_CIS), {"project.directory": text}), fragment)
+
+    def test_linux_directories_pass_and_a_relative_one_warns(self):
+        for text in ("~/gqteashmd-runs/water", "/home/me/runs", "/mnt/data/runs"):
+            assert gi.directory_problems(text) == ([], [])
+        errs, warns = gi.directory_problems("run")
+        assert errs == [] and "is relative" in warns[0]
+
+
+class TestWarnings:
+    def test_dft_grid_with_dynamics(self):
+        spec = gi.changed(shape("w", WATER_CIS), {"electronic.functional": "b3lyp"})
+        assert any("grid_level = 3 with the DFT functional b3lyp" in w for w in warnings(spec))
+        assert not any("grid_level" in w for w in warnings(shape("w", WATER_CIS)))
+
+    def test_too_few_samples_for_the_trajectories(self):
+        spec = gi.changed(shape("w", WATER_CIS), {"sampling.n_samples": "20"})
+        assert any("the selection will probably stop" in w for w in warnings(spec))
+
+    def test_small_ensembles_and_triplets(self):
+        spec = gi.changed(shape("w", WATER_CIS), {"selection.n_trajectories": "20",
+                                                  "electronic.triplets": "1",
+                                                  "dynamics.gradient_transformation": "none"})
+        text = " | ".join(warnings(spec))
+        assert "fewer than 50 trajectories" in text and "not yet for reported results" in text
+
+    def test_more_than_this_pc(self):
+        checked = gi.check(gi.changed(shape("w", WATER_CIS), {"resources.total_cores": "64"}),
+                           machine=(8, 16000))
+        assert any("more than this PC's 8 cores" in w for w in checked.warnings)
+
+
+def test_the_logic_imports_no_toga():
+    code = "import sys, gqteashmdInput; print('toga' in sys.modules)"
+    done = subprocess.run([sys.executable, "-c", code], cwd=SRC, capture_output=True, text=True)
+    assert done.stdout.strip() == "False", done.stderr
