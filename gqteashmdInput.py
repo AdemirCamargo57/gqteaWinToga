@@ -559,3 +559,318 @@ def check(spec: GqteashmdJobSpec, *,
     warnings = directory_warnings + _warnings(spec, values,
                                               machine if machine is not None else machine_resources())
     return Checked(errors, warnings)
+
+
+# ----------------------------------------------------------------------
+# The TOML text (spec sections 1 and 4)
+# ----------------------------------------------------------------------
+HEADER_LINES = (
+    f"# gqteashmd {gk.GQTEASHMD_VERSION} input written by the gqteaWinToga gqteashmd Input Builder.",
+    "# Check it with `gqteashmd validate <file>`, run it with `gqteashmd run <file>` (Linux/WSL).",
+)
+COMMENT_COLUMN = 40
+
+
+def toml_string(text: str) -> str:
+    """A TOML basic string (JSON's escapes are a subset of TOML's)."""
+    return json.dumps(text, ensure_ascii=False)
+
+
+def toml_list(items: Sequence[str]) -> str:
+    return "[" + ", ".join(toml_string(s) for s in items) + "]"
+
+
+def toml_value(k: gk.KeySpec, value: Any) -> str:
+    if k.kind == gk.BOOL:
+        return "true" if value else "false"
+    if k.kind == gk.INT:
+        return str(int(value))
+    if k.kind == gk.FLOAT:
+        return repr(float(value))
+    return toml_string(str(value))
+
+
+def _line(assignment: str, comment: str) -> str:
+    return f"{assignment.ljust(COMMENT_COLUMN)}  # {comment}" if comment else assignment
+
+
+def _key_line(k: gk.KeySpec, values: Dict[str, Any], spec: GqteashmdJobSpec, stem: str,
+              method: Optional[str]) -> Optional[str]:
+    if k.kind == gk.GEOMETRY:
+        return _line(f"{k.key} = {toml_string(stem + '.xyz')}", k.comment)
+    if k.kind == gk.STATES:
+        states = spec.states if k.name == "selection.states" else spec.fit_states
+        return _line(f"{k.key} = {toml_list(states)}", k.comment) if states else None
+    if k.kind == gk.STAGES:
+        return _line(f"{k.key} = {toml_list(spec.pause_after)}", k.comment)
+    if k.kind == gk.WINDOW:
+        window = parse_window(spec)[0]
+        if window is None:
+            return None
+        return _line(f"{k.key} = [{repr(window[0])}, {repr(window[1])}]", k.comment)
+    if not is_written(k, method, spec.include_dynamics) or values.get(k.name) is None:
+        return None
+    return _line(f"{k.key} = {toml_value(k, values[k.name])}", k.comment)
+
+
+def toml_text(spec: GqteashmdJobSpec, stem: str) -> str:
+    """The input file text; ValueError only when a value cannot be parsed (rules are check's)."""
+    values, parse_errors, _ = parse_values(spec)
+    window, window_errors = parse_window(spec)
+    unparsable = list(parse_errors)
+    if window is None:
+        unparsable += window_errors
+    rows, override_parse, _ = parse_overrides(spec)
+    unparsable += override_parse
+    if unparsable:
+        raise ValueError("\n".join(f"- {e}" for e in unparsable))
+    method = values.get("electronic.method")
+    out = [*HEADER_LINES, "schema_version = 1", ""]
+    for table in gk.TABLE_ORDER:
+        if table == "resources.stages":
+            for stage, parsed in rows:
+                out.append(f"[resources.stages.{stage}]")
+                out += [_line(f"{k.key} = {toml_value(k, parsed[k.key])}", k.comment)
+                        for k in OVERRIDE_SPECS if parsed.get(k.key) is not None]
+                out.append("")
+            continue
+        if table == "dynamics" and not spec.include_dynamics:
+            continue
+        if table == "electronic.casscf" and method != "casscf":
+            continue
+        out.append(f"[{table}]")
+        for k in gk.table_keys(table):
+            line = _key_line(k, values, spec, stem, method)
+            if line is not None:
+                out.append(line)
+        out.append("")
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+# ----------------------------------------------------------------------
+# Reopening (spec section 4)
+# ----------------------------------------------------------------------
+KNOWN_TABLES = ("project", "molecule", "resources", "execution", "workflow", "electronic",
+                "optimize", "frequencies", "sampling", "excitations", "selection", "dynamics",
+                "analysis")
+_LIST_FIELDS = {"selection.states": "states", "analysis.fit_states": "fit_states",
+                "workflow.pause_after": "pause_after"}
+
+
+@dataclass
+class Reopened:
+    spec: GqteashmdJobSpec
+    problems: List[str]
+    geometry: Optional[str] = None
+
+
+def _from_toml(k: gk.KeySpec, value: Any) -> str:
+    """The form text of a TOML value; ValueError when its type does not fit the key."""
+    if k.kind == gk.BOOL:
+        if not isinstance(value, bool):
+            raise ValueError
+        return format_value(k, value)
+    if k.kind == gk.INT:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError
+        return str(value)
+    if k.kind == gk.FLOAT:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError
+        return repr(float(value))
+    if not isinstance(value, str) or (k.kind == gk.CHOICE and value not in k.choices):
+        raise ValueError
+    return value
+
+
+def read_toml_text(text: str, name: str = "the input") -> Reopened:
+    """A gqteashmd input into a spec; unknown keys and invalid values become problems."""
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"{name} is not a valid TOML file: {exc}") from exc
+    values = {k.name: "" if (k.required or k.optional) else format_value(k, k.default)
+              for k in SCALARS}
+    lists: Dict[str, Tuple[str, ...]] = {"states": (), "fit_states": (), "pause_after": ()}
+    window = ("", "")
+    overrides: List[StageOverride] = []
+    geometry: Optional[str] = None
+    problems: List[str] = []
+    version = gk.GQTEASHMD_VERSION
+
+    def read_table(table_name: str, table: dict) -> None:
+        nonlocal window, geometry
+        specs = {k.key: k for k in gk.table_keys(table_name)}
+        for key, value in table.items():
+            if table_name == "resources" and key == "stages":
+                read_stages(value)
+                continue
+            if table_name == "electronic" and key == "casscf" and isinstance(value, dict):
+                read_table("electronic.casscf", value)
+                continue
+            k = specs.get(key)
+            if k is None:
+                problems.append(f"[{table_name}] {key} is not a gqteashmd {version} key")
+                continue
+            where = f"[{table_name}] {key} = {value!r}"
+            if k.kind == gk.GEOMETRY:
+                if isinstance(value, str):
+                    geometry = value
+                else:
+                    problems.append(f"{where} is not a file name")
+            elif k.kind in (gk.STATES, gk.STAGES):
+                if isinstance(value, list) and all(isinstance(s, str) for s in value):
+                    cleaned = [s.strip().upper() if k.kind == gk.STATES else s.strip() for s in value]
+                    lists[_LIST_FIELDS[k.name]] = tuple(cleaned)
+                else:
+                    problems.append(f"{where} is not a list of names; it is left out")
+            elif k.kind == gk.WINDOW:
+                numbers = isinstance(value, list) and len(value) == 2 and all(
+                    isinstance(x, (int, float)) and not isinstance(x, bool) for x in value)
+                if numbers:
+                    window = (repr(float(value[0])), repr(float(value[1])))
+                else:
+                    problems.append(f"{where} is not two numbers; it is left out")
+            else:
+                try:
+                    values[k.name] = _from_toml(k, value)
+                except ValueError:
+                    choices = f" (one of {', '.join(k.choices)})" if k.choices else ""
+                    problems.append(f"{where} is not a valid {k.kind}{choices}; the default is kept")
+
+    def read_stages(value: Any) -> None:
+        if not isinstance(value, dict):
+            problems.append("[resources] stages is not a table of stages; it is left out")
+            return
+        for stage, row in value.items():
+            if stage not in gk.STAGE_NAMES or not isinstance(row, dict):
+                problems.append(f"[resources.stages] '{stage}' is not a stage; it is left out")
+                continue
+            texts = {}
+            for key, number in row.items():
+                if key not in {k.key for k in OVERRIDE_SPECS}:
+                    problems.append(f"[resources.stages.{stage}] {key} is not a gqteashmd "
+                                    f"{version} key")
+                elif isinstance(number, bool) or not isinstance(number, int):
+                    problems.append(f"[resources.stages.{stage}] {key} = {number!r} is not an "
+                                    "integer; it is left out")
+                else:
+                    texts[key] = str(number)
+            overrides.append(StageOverride(stage, **texts))
+
+    if data.get("schema_version", 1) != 1:
+        problems.append(f"schema_version = {data['schema_version']!r}: gqteashmd {version} reads "
+                        "version 1 only")
+    for table_name, table in data.items():
+        if table_name == "schema_version":
+            continue
+        if table_name not in KNOWN_TABLES or not isinstance(table, dict):
+            problems.append(f"'{table_name}' is not a gqteashmd {version} table")
+            continue
+        read_table(table_name, table)
+    spec = GqteashmdJobSpec(values=values, states=lists["states"], fit_states=lists["fit_states"],
+                            pause_after=lists["pause_after"], window=window,
+                            overrides=tuple(overrides), include_dynamics="dynamics" in data)
+    return Reopened(spec, problems, geometry)
+
+
+def comparable(spec: GqteashmdJobSpec) -> Dict[str, Any]:
+    """What the file holds of a spec, typed: equal for a spec and its written-and-read copy."""
+    values, _, _ = parse_values(spec)
+    method = values.get("electronic.method")
+    out: Dict[str, Any] = {k.name: values.get(k.name) for k in SCALARS
+                           if is_written(k, method, spec.include_dynamics)}
+    out["selection.states"] = tuple(spec.states)
+    out["analysis.fit_states"] = tuple(spec.fit_states)
+    out["workflow.pause_after"] = tuple(spec.pause_after)
+    out["selection.energy_window_eV"] = parse_window(spec)[0]
+    out["resources.stages"] = tuple(
+        (stage, tuple(sorted((key, v) for key, v in parsed.items() if v is not None)))
+        for stage, parsed in parse_overrides(spec)[0])
+    out["include_dynamics"] = spec.include_dynamics
+    return out
+
+
+# ----------------------------------------------------------------------
+# The files (spec section 4)
+# ----------------------------------------------------------------------
+def xyz_text(molecule: Molecule, comment: str) -> str:
+    lines = [str(len(molecule.atoms)), comment]
+    lines += [f"{e:<2s} {x:16.10f} {y:16.10f} {z:16.10f}" for e, x, y, z in molecule.atoms]
+    return "\n".join(lines) + "\n"
+
+
+def output_paths(folder, stem: str) -> Tuple[Path, Path]:
+    stem = (stem or "").strip()
+    if not NAME_PATTERN.match(stem):
+        raise ValueError(f"The file name '{stem}' may contain only letters, digits and _ . -")
+    text = str(folder or "").strip()
+    if not text or not Path(text).is_dir():
+        raise ValueError(f"The output folder '{text}' does not exist")
+    return Path(text) / f"{stem}.toml", Path(text) / f"{stem}.xyz"
+
+
+def write_files(spec: GqteashmdJobSpec, folder, stem: str) -> Tuple[Path, Path, str]:
+    """Write <stem>.xyz and <stem>.toml (UTF-8, LF), then read the .toml back (spec 3.6)."""
+    if spec.molecule is None:
+        raise ValueError("Load a geometry first: the .xyz file is written from it")
+    toml_path, xyz_path = output_paths(folder, stem)
+    text = toml_text(spec, toml_path.stem)
+    xyz = xyz_text(spec.molecule, f"{toml_path.stem}: written by the gqteaWinToga gqteashmd "
+                                  "Input Builder")
+    try:
+        xyz_path.write_text(xyz, encoding="utf-8", newline="\n")
+        toml_path.write_text(text, encoding="utf-8", newline="\n")
+    except OSError as exc:
+        raise ValueError(f"Cannot write {toml_path.name}: {exc}") from exc
+    back = read_toml_text(toml_path.read_text(encoding="utf-8"), toml_path.name)
+    ours, theirs = comparable(spec), comparable(back.spec)
+    differences = [name for name in ours if ours[name] != theirs.get(name)] + back.problems
+    if differences:
+        raise ValueError("Program error: the written file reads back differently ("
+                         + ", ".join(differences) + "). Please report it.")
+    return toml_path, xyz_path, text
+
+
+def load_molecule(path) -> Tuple[Molecule, Optional[int], Optional[int], List[str]]:
+    """A structure file the app reads (gaussianInput.load_geometry_file) as a Molecule, with the
+    charge and multiplicity the file gives (None otherwise) and the loader's notes."""
+    import gaussianInput    # its readers need numpy/scipy: loaded when a file is opened
+    path = Path(path)
+    geometry = gaussianInput.load_geometry_file(path)
+    atoms = []
+    for line in geometry.text.splitlines():
+        tokens = line.split()
+        if not tokens:
+            continue
+        if len(tokens) != 4:
+            raise ValueError(f"{path.name}: unexpected geometry line '{line}'")
+        element = tokens[0][:1].upper() + tokens[0][1:].lower()
+        atoms.append((element, float(tokens[1]), float(tokens[2]), float(tokens[3])))
+    if not atoms:
+        raise ValueError(f"{path.name} contains no atoms")
+    return Molecule(tuple(atoms), path.name), geometry.charge, geometry.multiplicity, list(
+        geometry.notes)
+
+
+def read_toml_file(path) -> Reopened:
+    """Open input: the .toml into a spec, with the geometry it names loaded from beside it."""
+    path = Path(path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"Cannot read {path.name}: {exc}") from exc
+    reopened = read_toml_text(text, path.name)
+    if not reopened.geometry:
+        reopened.problems.append(f"{path.name} names no [molecule] geometry; load one")
+        return reopened
+    target = path.parent / reopened.geometry
+    if not target.is_file():
+        reopened.problems.append(f"the geometry file {reopened.geometry} named in {path.name} was "
+                                 "not found next to it; load the geometry again")
+        return reopened
+    try:
+        reopened.spec.molecule = load_molecule(target)[0]
+    except ValueError as exc:
+        reopened.problems.append(f"the geometry file {reopened.geometry} could not be read: {exc}")
+    return reopened

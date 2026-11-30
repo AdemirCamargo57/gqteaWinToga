@@ -251,3 +251,164 @@ def test_the_logic_imports_no_toga():
     code = "import sys, gqteashmdInput; print('toga' in sys.modules)"
     done = subprocess.run([sys.executable, "-c", code], cwd=SRC, capture_output=True, text=True)
     assert done.stdout.strip() == "False", done.stderr
+
+
+import tomllib
+
+GJF = """%Chk=cation.chk
+# HF/STO-3G
+
+cation
+
+1 2
+O 0.000000 0.000000 0.117300
+H 0.000000 0.757200 -0.469200
+H 0.000000 -0.757200 -0.469200
+
+"""
+
+
+class TestTomlText:
+    @pytest.mark.parametrize("name", sorted(SHAPES))
+    def test_every_shape_writes_valid_toml_with_every_written_key(self, name):
+        spec = SHAPES[name]
+        data = tomllib.loads(gi.toml_text(spec, name))
+        values, _, _ = gi.parse_values(spec)
+        method = values["electronic.method"]
+        for k in gi.SCALARS:
+            if not gi.is_written(k, method, spec.include_dynamics) or values.get(k.name) is None:
+                continue
+            table = data
+            for part in k.table.split("."):
+                table = table[part]
+            assert table[k.key] == values[k.name], k.name
+        assert data["molecule"]["geometry"] == f"{name}.xyz"
+        assert data["schema_version"] == 1
+        assert ("dynamics" in data) == spec.include_dynamics
+
+    def test_left_out_parts(self):
+        spec = SHAPES["water_cis_no_dynamics"]
+        data = tomllib.loads(gi.toml_text(spec, "w"))
+        assert "casscf" not in data["electronic"] and "states" not in data["selection"]
+        assert "energy_window_eV" not in data["selection"] and "stages" not in data["resources"]
+        casscf = tomllib.loads(gi.toml_text(SHAPES["ethylene_casscf_dynamics"], "e"))
+        assert "functional" not in casscf["electronic"] and casscf["electronic"]["casscf"]["ncas"] == 2
+        assert "stop_after_s0_fs" not in casscf["dynamics"]
+
+    def test_lists_window_and_overrides(self):
+        data = tomllib.loads(gi.toml_text(SHAPES["stage_overrides"], "s"))
+        assert data["resources"]["stages"] == {
+            "excitations": {"max_parallel_tasks": 4, "threads_per_task": 1, "memory_mb_per_task": 1000},
+            "dynamics": {"threads_per_task": 2}}
+        assert tomllib.loads(gi.toml_text(SHAPES["energy_window"], "w"))["selection"][
+            "energy_window_eV"] == [4.5, 9.0]
+        assert tomllib.loads(gi.toml_text(SHAPES["pause_after"], "p"))["workflow"][
+            "pause_after"] == ["selection", "dynamics"]
+
+    def test_the_header_and_comments(self):
+        text = gi.toml_text(SHAPES["pause_after"], "p")
+        assert text.startswith("# gqteashmd 0.2.0 input written by the gqteaWinToga gqteashmd "
+                               "Input Builder.")
+        assert "dt_fs = 0.5" in text and "# time step" in text and text.endswith("\n")
+
+    def test_strings_are_escaped(self):
+        spec = gi.changed(SHAPES["pause_after"], {"electronic.basis": 'a"b\\c'})
+        assert tomllib.loads(gi.toml_text(spec, "p"))["electronic"]["basis"] == 'a"b\\c'
+
+    def test_an_unparsable_value_refuses(self):
+        with pytest.raises(ValueError, match="dynamics.dt_fs must be a number"):
+            gi.toml_text(gi.changed(SHAPES["pause_after"], {"dynamics.dt_fs": "x"}), "p")
+
+    def test_negatives_are_still_written(self):
+        """Range and rule errors do not stop toml_text (tools/check_gqteashmd_inputs.py needs it)."""
+        for name, spec, _ in NEGATIVES:
+            tomllib.loads(gi.toml_text(spec, name))
+
+
+class TestReopening:
+    @pytest.mark.parametrize("name", sorted(SHAPES))
+    def test_every_shape_reads_back_to_the_same_form(self, name):
+        spec = SHAPES[name]
+        back = gi.read_toml_text(gi.toml_text(spec, name))
+        assert back.problems == [] and back.geometry == f"{name}.xyz"
+        assert gi.comparable(back.spec) == gi.comparable(spec)
+
+    def test_typed_text_is_normalised(self):
+        spec = gi.changed(SHAPES["pause_after"], {"dynamics.tmax_fs": "100"})
+        back = gi.read_toml_text(gi.toml_text(spec, "p"))
+        assert back.spec.value("dynamics.tmax_fs") == "100.0"
+        assert gi.comparable(back.spec) == gi.comparable(spec)
+
+    def test_unknown_and_invalid_entries_are_listed(self):
+        text = ("schema_version = 1\n[project]\nname = 'w'\nflavour = 'x'\n[colour]\na = 1\n"
+                "[dynamics]\ntmax_fs = 10\nhopping = 'tully'\ndt_fs = true\neselect_Eh = 0.1\n")
+        back = gi.read_toml_text(text)
+        problems = " | ".join(back.problems)
+        assert "[project] flavour is not a gqteashmd 0.2.0 key" in problems
+        assert "'colour' is not a gqteashmd 0.2.0 table" in problems
+        assert "[dynamics] hopping = 'tully'" in problems and "(one of sharc, fssh, none)" in problems
+        assert "[dynamics] dt_fs = True is not a valid float" in problems
+        assert "[dynamics] eselect_Eh is not a gqteashmd 0.2.0 key" in problems
+        assert back.spec.value("dynamics.hopping") == "sharc"          # the default is kept
+        assert back.spec.value("dynamics.tmax_fs") == "10.0" and back.spec.include_dynamics
+
+    def test_missing_required_keys_read_blank(self):
+        back = gi.read_toml_text("[project]\nname = 'w'\n")
+        assert back.spec.value("resources.total_cores") == ""
+        assert back.spec.value("electronic.functional") == ""
+        assert not back.spec.include_dynamics
+
+    def test_gqteashmds_own_init_template_reads_without_problems(self):
+        template = (SRC / "tests" / "data" / "gqteashmd" / "init_template.toml").read_text(
+            encoding="utf-8")
+        back = gi.read_toml_text(template)
+        assert back.problems == []
+        assert back.geometry == "molecule.xyz"
+
+    def test_not_toml(self):
+        with pytest.raises(ValueError, match="is not a valid TOML file"):
+            gi.read_toml_text("[project\n", "x.toml")
+
+
+class TestFiles:
+    def test_write_files_writes_both_with_lf_and_reads_back(self, tmp_path):
+        toml_path, xyz_path, text = gi.write_files(SHAPES["pause_after"], tmp_path, "water")
+        assert toml_path == tmp_path / "water.toml" and xyz_path == tmp_path / "water.xyz"
+        assert b"\r\n" not in toml_path.read_bytes() and b"\r\n" not in xyz_path.read_bytes()
+        assert toml_path.read_text(encoding="utf-8") == text
+        lines = xyz_path.read_text(encoding="utf-8").splitlines()
+        assert lines[0] == "3" and lines[2].split()[0] == "O"
+        assert float(lines[2].split()[3]) == pytest.approx(0.1173)
+
+    def test_bad_names_and_folders(self, tmp_path):
+        with pytest.raises(ValueError, match="may contain only"):
+            gi.output_paths(tmp_path, "a b")
+        with pytest.raises(ValueError, match="does not exist"):
+            gi.output_paths(tmp_path / "missing", "w")
+
+    def test_read_toml_file_loads_the_geometry_beside_it(self, tmp_path):
+        gi.write_files(SHAPES["ethylene_casscf_dynamics"], tmp_path, "eth")
+        back = gi.read_toml_file(tmp_path / "eth.toml")
+        assert back.problems == [] and back.spec.molecule.formula == "C2H4"
+        assert gi.comparable(back.spec) == gi.comparable(SHAPES["ethylene_casscf_dynamics"])
+
+    def test_a_missing_geometry_is_a_problem(self, tmp_path):
+        gi.write_files(SHAPES["pause_after"], tmp_path, "w")
+        (tmp_path / "w.xyz").unlink()
+        back = gi.read_toml_file(tmp_path / "w.toml")
+        assert "the geometry file w.xyz named in w.toml was not found" in back.problems[0]
+
+    def test_load_molecule_from_xyz_and_gjf(self, tmp_path):
+        xyz = tmp_path / "water.xyz"
+        xyz.write_text("3\nwater\nO 0 0 0.1173\nH 0 0.7572 -0.4692\nH 0 -0.7572 -0.4692\n")
+        molecule, charge, multiplicity, _ = gi.load_molecule(xyz)
+        assert molecule.formula == "OH2" and charge is None and multiplicity is None
+        gjf = tmp_path / "cation.gjf"
+        gjf.write_text(GJF)
+        molecule, charge, multiplicity, _ = gi.load_molecule(gjf)
+        assert molecule.source == "cation.gjf" and (charge, multiplicity) == (1, 2)
+
+    def test_load_molecule_from_a_gaussian_output(self):
+        log = SRC / "tests" / "data" / "gaussian_output" / "h2o_opt.log"
+        molecule, charge, multiplicity, _ = gi.load_molecule(log)
+        assert molecule.formula.count("H") and len(molecule.atoms) == 3 and charge == 0
