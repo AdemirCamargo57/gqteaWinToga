@@ -368,6 +368,40 @@ class TestFilesAndActions:
         assert seen == [tmp_path / "water.toml"]
         assert ui.dialogs[-1] == ("gqteashmd: valid", "Input file /mnt/x/water.toml is valid.")
 
+    def test_unsaved_sees_the_toml_the_geometry_the_folder_and_the_stem(self, tmp_path):
+        ui = make_ui(tmp_path)
+        ui.load(SHAPES["pause_after"])
+        ui.stem_input.value = "water"
+        asyncio.run(ui.save_input(None))
+        assert ui._unsaved() is False
+        moved = gi.Molecule(((("O", 0.0, 0.0, 0.2),) + WATER.atoms[1:]), "moved.xyz")
+        ui.molecule = moved
+        assert ui._unsaved() is True                       # the geometry changed
+        ui.molecule = WATER
+        assert ui._unsaved() is False
+        other = tmp_path / "other"
+        other.mkdir()
+        ui.output_dir_input.value = str(other)
+        assert ui._unsaved() is True                       # the folder changed
+        ui.output_dir_input.value = str(tmp_path)
+        ui.stem_input.value = "water2"
+        assert ui._unsaved() is True                       # the stem changed
+        ui.stem_input.value = "water"
+        change(ui, "dynamics.dt_fs", "0.25")
+        assert ui._unsaved() is True                       # the TOML text changed
+
+    def test_validate_offers_to_save_a_changed_geometry_first(self, tmp_path, monkeypatch):
+        ui = make_ui(tmp_path)
+        ui.load(SHAPES["pause_after"])
+        ui.stem_input.value = "water"
+        asyncio.run(ui.save_input(None))
+        ui.molecule = gi.Molecule(((("O", 0.0, 0.0, 0.2),) + WATER.atoms[1:]), "moved.xyz")
+        monkeypatch.setattr(gi, "wsl_executable", lambda: "wsl.exe")
+        monkeypatch.setattr(gi, "run_validate", lambda *a: pytest.fail("validated a stale file"))
+        ui.answers = [False]
+        asyncio.run(ui.validate_with_gqteashmd(None))
+        assert ui.dialogs[-1][0] == "Save First?"
+
     def test_validate_without_wsl(self, tmp_path, monkeypatch):
         ui = make_ui(tmp_path)
         monkeypatch.setattr(gi, "wsl_executable", lambda: None)

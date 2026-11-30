@@ -97,7 +97,7 @@ class GqteashmdInputBuilderUI:
         """Everything but widgets (shared with the headless tests)."""
         self.molecule: Optional[gi.Molecule] = None
         self.geometry_path: Optional[Path] = None      # the structure file the molecule came from
-        self.saved: Optional[Tuple[Path, str]] = None
+        self.saved: Optional[Tuple[Path, str, str]] = None   # .toml path, .toml and .xyz text
         self.machine: Optional[Tuple[Optional[int], Optional[int]]] = None
         self.pause_switches: Dict[str, object] = {}
         self.state_switches: Dict[str, List[object]] = {name: [] for name in STATE_LISTS}
@@ -669,7 +669,7 @@ class GqteashmdInputBuilderUI:
         except ValueError as exc:
             await self._show_error("Write Error", str(exc))
             return False
-        self.saved = (toml_path, text)
+        self.saved = (toml_path, text, gi.geometry_text(spec.molecule, toml_path.stem))
         self.preview_output.value = text
         self.messages_output.value = "\n".join(["Written:", f"  {toml_path}", f"  {xyz_path}", "",
                                                 gi.next_steps(toml_path), "",
@@ -678,13 +678,26 @@ class GqteashmdInputBuilderUI:
         self._status(f"Saved {toml_path.name} and {xyz_path.name}.")
         return True
 
+    def _target(self) -> Tuple[Path, str, str]:
+        """What Save would write now: the .toml path, its text and the .xyz text (ValueError
+        when the folder, the stem or a value is not usable)."""
+        spec = self.collect()
+        toml_path, _ = gi.output_paths(self.output_dir_input.value, self._stem(spec))
+        if spec.molecule is None:
+            raise ValueError("no geometry")
+        return (toml_path, gi.toml_text(spec, toml_path.stem),
+                gi.geometry_text(spec.molecule, toml_path.stem))
+
     def _unsaved(self) -> bool:
+        """Whether the form differs from the last save: the .toml text, the .xyz text or the
+        .toml path (the folder and the stem)."""
         if self.saved is None:
             return True
         try:
-            return gi.toml_text(self.collect(), self.saved[0].stem) != self.saved[1]
+            toml_path, text, xyz = self._target()
         except ValueError:
             return True
+        return not (_same_file(toml_path, self.saved[0]) and (text, xyz) == self.saved[1:])
 
     async def validate_with_gqteashmd(self, widget):
         if gi.wsl_executable() is None:
