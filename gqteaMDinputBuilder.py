@@ -42,6 +42,9 @@ class GqteaMDInputBuilder:
         "and remove_com_motion generate Maxwell-Boltzmann initial velocities.\n"
         "- [dynamics] thermostat = \"bussi\" with thermostat_tau_fs enables Bussi (CSVR) NVT "
         "temperature control and requires temperature_K.\n"
+        "- [constraints] h_bonds = true keeps every bond to hydrogen at its length in the input geometry "
+        "(RATTLE), so a 1 fs time step can replace 0.5 fs; the temperature then counts one degree of "
+        "freedom less per constrained bond.\n"
         "- [force_provider]: harmonic, classical, uff, xtb, or gaussian.\n"
         "- [output]: trajectory and log settings; wrap_trajectory true keeps atoms inside the cell, "
         "false writes unwrapped coordinates. GEOMETRY is written automatically. Optional "
@@ -320,6 +323,8 @@ class GqteaMDInputBuilder:
 
         lines.append("")
         lines.extend(force_tail)
+        if self.parse_bool(payload.get("constrain_h_bonds", "false")):
+            lines.extend(["", "[constraints]", "h_bonds = true"])
         lines.extend(
             [
                 "",
@@ -482,6 +487,20 @@ class GqteaMDInputBuilderUI:
         outer.add(
             toga.Label(
                 "Thermostat bussi enables NVT sampling and requires a Temperature K value.",
+                style=Pack(margin_bottom=6),
+            )
+        )
+        constraints_row = toga.Box(style=Pack(direction=ROW, margin_bottom=6))
+        constraints_row.add(toga.Label("Constrain H bonds", style=Pack(width=130, margin_top=6)))
+        self.constrain_h_bonds_selection = toga.Selection(
+            items=self.builder.BOOL_CHOICES, value="false", style=Pack(width=80)
+        )
+        constraints_row.add(self.constrain_h_bonds_selection)
+        outer.add(constraints_row)
+        outer.add(
+            toga.Label(
+                "true keeps the bonds to hydrogen at their input lengths, so a 1 fs timestep works "
+                "(0.5 fs without); those bonds then do not vibrate.",
                 style=Pack(margin_bottom=6),
             )
         )
@@ -915,6 +934,7 @@ class GqteaMDInputBuilderUI:
         self.remove_com_selection.value = "true"
         self.thermostat_selection.value = "none"
         self.thermostat_tau_input.value = "100.0"
+        self.constrain_h_bonds_selection.value = "false"
         self.force_provider_selection.value = "harmonic"
         self.rebuild_force_options()
         self.trajectory_input.value = "TRAJEC.xyz"
@@ -943,6 +963,7 @@ class GqteaMDInputBuilderUI:
             "remove_com_motion": self.remove_com_selection.value or "true",
             "thermostat": self.thermostat_selection.value or "none",
             "thermostat_tau_fs": self.thermostat_tau_input.value or "100.0",
+            "constrain_h_bonds": self.constrain_h_bonds_selection.value or "false",
             "force_type": force_type,
             "trajectory": self.trajectory_input.value or "TRAJEC.xyz",
             "log": self.log_input.value or "",
