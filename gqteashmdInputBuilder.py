@@ -1,0 +1,682 @@
+"""
+Inputs > gqteashmd Input Builder: the window over ``gqteashmdInput``.
+
+One tab per group of input tables (gqteashmdKeywords.TABS), each with its common keys first and an
+Advanced box below, built from the key table: dropdowns for choices and booleans, text fields for
+numbers and names. The window only moves values between widgets and a GqteashmdJobSpec (through
+the WIDGETS table) and shows the checks; the rules, the TOML text, reopening and the WSL check
+live in ``gqteashmdInput``. Handlers are synchronous and ``_syncing``-guarded, and widgets are
+written only when a value changes (the Gaussian 16 Input Builder's rules).
+Spec: docs/superpowers/specs/2026-11-30-gqteashmd-input-builder-design.md; plan rulings PR1-PR6.
+"""
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import toga
+from toga.style import Pack
+from toga.style.pack import COLUMN, ROW
+
+import gqteashmdInput as gi
+import gqteashmdKeywords as gk
+from help import HelpGqteaWin
+
+
+def widget_attr(name: str) -> str:
+    """'dynamics.dt_fs' -> 'w_dynamics_dt_fs'."""
+    return "w_" + name.replace(".", "_")
+
+
+# KeySpec.name -> (widget attribute, kind) for every scalar key; collect/load go through it, and a
+# test checks it names every scalar key, so a new key in the table gets a control.
+WIDGETS: Dict[str, Tuple[str, str]] = {k.name: (widget_attr(k.name), k.kind) for k in gi.SCALARS}
+CUSTOM_INPUTS = {"electronic.basis": "basis_custom_input",
+                 "electronic.functional": "functional_custom_input"}
+LISTED = {"electronic.basis": gk.BASES, "electronic.functional": gk.FUNCTIONALS}
+STATE_LISTS = ("selection.states", "analysis.fit_states")
+RESTRICTED = ("dynamics.coupling", "frequencies.method", "dynamics.gradient_transformation",
+              "dynamics.hopping", "dynamics.ekin_correction", "analysis.fit_population")
+CONTROL_ATTRIBUTES = ("stem_input", "output_dir_input", "dynamics_switch", "window_low_input",
+                      "window_high_input", "molecule_label", "status_label", "triplet_note_label",
+                      "preview_output", "messages_output", "tabs", "casscf_box",
+                      "distro_selection", "command_input", "validate_button")
+TAB_TITLES = tuple(title for title, _ in gk.TABS) + ("Preview", "Help")
+PREVIEW_TAB = TAB_TITLES.index("Preview")
+DEFAULT_NAME = gk.BY_NAME["project.name"].default
+RUNS_DIR = "~/gqteashmd-runs/"
+MAX_STATE_SWITCHES = 30
+TRIPLET_NOTE = ("With triplets, gqteashmd's dynamics needs coupling = overlap, "
+                "gradient_transformation = none, hopping sharc or none and ekin_correction = "
+                "parallel_vel (PySCF 2.14 gives no couplings between two triplets); the other "
+                "choices are not offered.")
+
+
+def _assign(widget, attr: str, value) -> None:
+    """Write a widget property only when it changes (on WinForms every write re-lays out the window)."""
+    if getattr(widget, attr, None) != value:
+        setattr(widget, attr, value)
+
+
+def _item_names(selection) -> List[str]:
+    """The strings a Toga Selection holds (its rows carry them as ``.value``)."""
+    return [getattr(item, "value", item) for item in selection.items]
+
+
+class GqteashmdInputBuilderUI:
+    LABEL_WIDTH = 220
+    HINT_COLOR = "#666666"
+
+    def __init__(self, *args, **kwargs):
+        # gqteaWinToga passes the Button that was pressed; ignore it.
+        self._init_state()
+        self.machine = gi.machine_resources()
+        self.window = toga.Window(title="gqteashmd Input Builder", size=(1000, 760))
+        self.layout_main_window()
+        self.window.show()
+
+    def _init_state(self):
+        """Everything but widgets (shared with the headless tests)."""
+        self.molecule: Optional[gi.Molecule] = None
+        self.saved: Optional[Tuple[Path, str]] = None
+        self.machine: Optional[Tuple[Optional[int], Optional[int]]] = None
+        self.pause_switches: Dict[str, object] = {}
+        self.state_switches: Dict[str, List[object]] = {name: [] for name in STATE_LISTS}
+        self._extra_states: Dict[str, List[str]] = {name: [] for name in STATE_LISTS}
+        self._extra_pause: List[str] = []
+        self.override_rows: List[SimpleNamespace] = []
+        self._syncing = False
+        self._last_name = DEFAULT_NAME
+
+    # --- widget factories -------------------------------------------------
+    def _label(self, text, width=None):
+        return toga.Label(text, style=Pack(width=width or self.LABEL_WIDTH, margin=(6, 6, 0, 0)))
+
+    def _row(self, *children):
+        return toga.Box(children=list(children), style=Pack(direction=ROW, margin_bottom=4))
+
+    def _heading(self, text):
+        return toga.Label(text, style=Pack(font_weight="bold", margin=(10, 0, 4, 0)))
+
+    def _hint(self, text):
+        return toga.Label(text, style=Pack(color=self.HINT_COLOR, font_size=9, margin=(6, 0, 4, 8)))
+
+    def _panel(self, *children):
+        return toga.ScrollContainer(content=toga.Box(children=list(children),
+                                                     style=Pack(direction=COLUMN, margin=10)),
+                                    horizontal=False, style=Pack(flex=1))
+
+    def _field(self, label, widget, hint=None):
+        return self._row(self._label(label), widget, *([self._hint(hint)] if hint else []))
+
+    def _text(self, attr, width=None, placeholder=""):
+        widget = toga.TextInput(placeholder=placeholder,
+                                style=Pack(width=width) if width else Pack(flex=1),
+                                on_change=self.on_field_change)
+        setattr(self, attr, widget)
+        return widget
+
+    def _choice(self, attr, items: Sequence[str], width=240):
+        widget = toga.Selection(items=list(items), style=Pack(width=width),
+                                on_change=self.on_field_change)
+        setattr(self, attr, widget)
+        return widget
+
+    def _new_switch(self, text):
+        return toga.Switch(text, on_change=self.on_field_change, style=Pack(margin_right=12))
+
+    def _new_override_row(self):
+        row = SimpleNamespace(
+            stage=toga.Selection(items=list(gk.STAGE_NAMES), style=Pack(width=140),
+                                 on_change=self.on_field_change),
+            max_parallel_tasks=toga.TextInput(style=Pack(width=80), on_change=self.on_field_change),
+            threads_per_task=toga.TextInput(style=Pack(width=80), on_change=self.on_field_change),
+            memory_mb_per_task=toga.TextInput(style=Pack(width=100), on_change=self.on_field_change))
+        row.box = self._row(row.stage, self._label(" parallel tasks:", 110), row.max_parallel_tasks,
+                            self._label(" threads:", 70), row.threads_per_task,
+                            self._label(" memory MB:", 90), row.memory_mb_per_task)
+        return row
+
+    # --- layout -------------------------------------------------------------
+    def _key_row(self, k: gk.KeySpec, label: str):
+        attr, kind = WIDGETS[k.name]
+        if k.name in LISTED:
+            widget = self._choice(attr, list(LISTED[k.name]) + [gk.CUSTOM], 200)
+            custom = self._text(CUSTOM_INPUTS[k.name], width=200, placeholder="PySCF name")
+            return self._field(label, self._row(widget, custom), k.comment)
+        if kind == gk.CHOICE:
+            widget = self._choice(attr, k.choices)
+        elif kind == gk.BOOL:
+            widget = self._choice(attr, ("false", "true"), 120)
+        else:
+            widget = self._text(attr, width=260)
+            if k.fixed:
+                widget.readonly = True
+        return self._field(label, widget, k.comment)
+
+    def _special_row(self, k: gk.KeySpec, label: str):
+        if k.kind == gk.STATES:
+            box = toga.Box(style=Pack(direction=ROW, flex=1))
+            setattr(self, "states_box" if k.name == "selection.states" else "fit_states_box", box)
+            return self._field(label, box, k.comment)
+        if k.kind == gk.STAGES:
+            for stage in gk.STAGE_NAMES:
+                self.pause_switches[stage] = self._new_switch(stage)
+            switches = list(self.pause_switches.values())
+            return toga.Box(children=[self._field(label, self._row(*switches[:4]), k.comment),
+                                      self._row(self._label(""), *switches[4:])],
+                            style=Pack(direction=COLUMN))
+        if k.kind == gk.WINDOW:
+            low = self._text("window_low_input", 90, "low")
+            high = self._text("window_high_input", 90, "high")
+            return self._field(label, self._row(low, toga.Label(" to ", style=Pack(margin_top=6)),
+                                                high), k.comment)
+        return None
+
+    def _rows_for(self, k: gk.KeySpec, label: str):
+        if k.kind == gk.GEOMETRY:
+            return None
+        return self._special_row(k, label) if k.kind in (gk.STATES, gk.STAGES, gk.WINDOW) else \
+            self._key_row(k, label)
+
+    def _build_tab(self, tables: Sequence[str]):
+        common, advanced = [], []
+        for table in tables:
+            keys = gk.table_keys(table)
+            if table == "electronic.casscf":
+                rows = [r for r in (self._rows_for(k, f"{k.key}:") for k in keys) if r is not None]
+                self.casscf_box = toga.Box(children=[self._heading("[electronic.casscf]")] + rows,
+                                           style=Pack(direction=COLUMN))
+                self.casscf_slot = toga.Box(style=Pack(direction=COLUMN))
+                common.append(self.casscf_slot)
+                continue
+            common.append(self._heading(f"[{table}]"))
+            if table == "dynamics":
+                common += [self._row(self.dynamics_switch), self.triplet_note_label]
+            if table == "molecule":
+                self.molecule_label = toga.Label("", style=Pack(margin=(6, 0, 4, 0), flex=1))
+                common.append(self._row(self._label("geometry:"), self.molecule_label,
+                                        toga.Button("Load geometry...", on_press=self.load_geometry,
+                                                    style=Pack(width=140, margin_left=6))))
+            for k in keys:
+                row = self._rows_for(k, f"{k.name}:" if k.advanced else f"{k.key}:")
+                if row is not None:
+                    (advanced if k.advanced else common).append(row)
+        if tables[0] == "project":
+            advanced += self._overrides_section() + self._wsl_section()
+        return self._panel(*common, *([self._heading("Advanced")] + advanced if advanced else []))
+
+    def _overrides_section(self):
+        self.overrides_box = toga.Box(style=Pack(direction=COLUMN))
+        buttons = self._row(toga.Button("Add row", on_press=self.add_override_row,
+                                        style=Pack(width=100)),
+                            toga.Button("Remove row", on_press=self.remove_override_row,
+                                        style=Pack(width=110, margin_left=6)))
+        return [self._heading("[resources.stages.<stage>] overrides"),
+                self._hint("Blank fields use the [resources] values."), self.overrides_box, buttons]
+
+    def _wsl_section(self):
+        distributions = [gi.DEFAULT_DISTRIBUTION] + gi.list_distributions()
+        self.distro_selection = toga.Selection(items=distributions, style=Pack(width=260))
+        self.command_input = toga.TextInput(value=gi.DEFAULT_COMMAND, style=Pack(flex=1))
+        return [self._heading("gqteashmd check through WSL (optional)"),
+                self._field("WSL distribution:", self.distro_selection),
+                self._field("gqteashmd command:", self.command_input,
+                            "as typed in WSL before 'validate <file>'")]
+
+    def layout_main_window(self):
+        self._syncing = True          # widgets fire on_change while they are built
+        self.status_label = toga.Label("Ready.", style=Pack(margin=6, flex=1))
+        self.triplet_note_label = toga.Label("", style=Pack(color=self.HINT_COLOR, margin=(4, 0, 4, 0)))
+        self.dynamics_switch = toga.Switch("Include the [dynamics] table (runs the dynamics and the "
+                                           "analysis)", value=True, on_change=self.on_field_change)
+        panels = [self._build_tab(tables) for _, tables in gk.TABS]
+        self.preview_output = toga.MultilineTextInput(readonly=True,
+                                                      style=Pack(flex=2, font_family="monospace"))
+        self.messages_output = toga.MultilineTextInput(readonly=True,
+                                                       style=Pack(flex=1, font_family="monospace"))
+        preview = toga.Box(children=[self.preview_output, self.messages_output],
+                           style=Pack(direction=COLUMN, margin=10, flex=1))
+        help_box = toga.MultilineTextInput(readonly=True, style=Pack(flex=1), value=getattr(
+            HelpGqteaWin, "help_gqteashmd_input", ""))
+        self.tabs = toga.OptionContainer(content=list(zip(TAB_TITLES, panels + [preview, help_box])),
+                                         style=Pack(flex=1))
+        self.stem_input = toga.TextInput(value=DEFAULT_NAME, style=Pack(width=220),
+                                         on_change=self.on_field_change)
+        self.output_dir_input = toga.TextInput(placeholder="Folder for the .toml and .xyz files",
+                                               style=Pack(flex=1), on_change=self.on_field_change)
+        self.validate_button = toga.Button("Validate with gqteashmd",
+                                           on_press=self.validate_with_gqteashmd,
+                                           style=Pack(width=190, margin=5))
+        buttons = [toga.Button(text, on_press=handler, style=Pack(width=130, margin=5))
+                   for text, handler in (("Load geometry...", self.load_geometry),
+                                         ("Open input...", self.open_input),
+                                         ("Preview", self.preview), ("Save", self.save_input))]
+        footer = toga.Box(children=[
+            self._row(self._label("File name (stem):", 130), self.stem_input,
+                      self._label("   Output folder:", 120), self.output_dir_input,
+                      toga.Button("Browse", on_press=self.browse_output_dir,
+                                  style=Pack(width=90, margin_left=5))),
+            self._row(*buttons, self.validate_button,
+                      toga.Button("Close", on_press=self.closeTopLevel, style=Pack(width=90, margin=5))),
+            self.status_label,
+        ], style=Pack(direction=COLUMN))
+        self.window.content = toga.Box(children=[self.tabs, footer],
+                                       style=Pack(direction=COLUMN, margin=10, flex=1))
+        _assign(self.validate_button, "enabled", gi.wsl_executable() is not None)
+        self._syncing = False
+        self.load(gi.defaults())
+
+    # --- spec <-> widgets -----------------------------------------------------
+    def _set_items(self, selection, items: Sequence[str]) -> None:
+        if _item_names(selection) != list(items):
+            selection.items = list(items)
+
+    def _n_excited(self, singlets_text: str) -> int:
+        n = gi.int_or_none(singlets_text)
+        return max(0, min((n or 1) - 1, MAX_STATE_SWITCHES))
+
+    def _set_state_switches(self, name: str, n_excited: int, checked: Sequence[str]) -> None:
+        box = self.states_box if name == "selection.states" else self.fit_states_box
+        labels = [f"S{i}" for i in range(1, n_excited + 1)]
+        if [getattr(s, "text", "") for s in self.state_switches[name]] != labels:
+            box.clear()
+            self.state_switches[name] = [self._new_switch(label) for label in labels]
+            for switch in self.state_switches[name]:
+                box.add(switch)
+        for switch in self.state_switches[name]:
+            _assign(switch, "value", switch.text in checked)
+        self._extra_states[name] = [s for s in checked if s not in labels]
+
+    def _checked(self, name: str) -> Tuple[str, ...]:
+        on = [s.text for s in self.state_switches[name] if s.value]
+        return tuple(on + self._extra_states[name])
+
+    def _set_override_rows(self, overrides: Sequence[gi.StageOverride]) -> None:
+        self.overrides_box.clear()
+        self.override_rows = []
+        for override in overrides:
+            row = self._new_override_row()
+            for key in ("stage", "max_parallel_tasks", "threads_per_task", "memory_mb_per_task"):
+                _assign(getattr(row, key), "value", getattr(override, key))
+            self.override_rows.append(row)
+            self.overrides_box.add(row.box)
+
+    def collect(self) -> gi.GqteashmdJobSpec:
+        values = {}
+        for name, (attr, _) in WIDGETS.items():
+            widget = getattr(self, attr)
+            if name in CUSTOM_INPUTS and widget.value == gk.CUSTOM:
+                values[name] = (getattr(self, CUSTOM_INPUTS[name]).value or "").strip()
+            else:
+                values[name] = "" if widget.value is None else str(widget.value).strip()
+        overrides = tuple(gi.StageOverride(row.stage.value or "",
+                                           (row.max_parallel_tasks.value or "").strip(),
+                                           (row.threads_per_task.value or "").strip(),
+                                           (row.memory_mb_per_task.value or "").strip())
+                          for row in self.override_rows)
+        return gi.GqteashmdJobSpec(
+            values=values, states=self._checked("selection.states"),
+            fit_states=self._checked("analysis.fit_states"),
+            pause_after=tuple(s for s in gk.STAGE_NAMES if self.pause_switches[s].value)
+            + tuple(self._extra_pause),
+            window=((self.window_low_input.value or "").strip(),
+                    (self.window_high_input.value or "").strip()),
+            overrides=overrides, include_dynamics=bool(self.dynamics_switch.value),
+            molecule=self.molecule)
+
+    def load(self, spec: gi.GqteashmdJobSpec) -> None:
+        self._syncing = True
+        try:
+            for name in RESTRICTED:
+                self._set_items(getattr(self, WIDGETS[name][0]), gk.BY_NAME[name].choices)
+            for name, (attr, _) in WIDGETS.items():
+                value = spec.values.get(name, "")
+                widget = getattr(self, attr)
+                if name in CUSTOM_INPUTS:
+                    custom = getattr(self, CUSTOM_INPUTS[name])
+                    listed = value in LISTED[name]
+                    _assign(widget, "value", value if listed else gk.CUSTOM)
+                    _assign(custom, "value", "" if listed else value)
+                else:
+                    _assign(widget, "value", value)
+            n = self._n_excited(spec.value("electronic.singlets"))
+            self._set_state_switches("selection.states", n, spec.states)
+            self._set_state_switches("analysis.fit_states", n, spec.fit_states)
+            for stage, switch in self.pause_switches.items():
+                _assign(switch, "value", stage in spec.pause_after)
+            self._extra_pause = [s for s in spec.pause_after if s not in gk.STAGE_NAMES]
+            _assign(self.window_low_input, "value", spec.window[0])
+            _assign(self.window_high_input, "value", spec.window[1])
+            self._set_override_rows(spec.overrides)
+            _assign(self.dynamics_switch, "value", spec.include_dynamics)
+            self.molecule = spec.molecule
+            self._last_name = spec.value("project.name")
+        finally:
+            self._syncing = False
+        self.refresh()
+
+    # --- live updates ---------------------------------------------------------
+    def on_field_change(self, widget):
+        if self._syncing:
+            return
+        if widget is getattr(self, widget_attr("electronic.singlets"), None):
+            self._syncing = True
+            try:
+                n = self._n_excited(widget.value)
+                for name in STATE_LISTS:
+                    self._set_state_switches(name, n, self._checked(name))
+            finally:
+                self._syncing = False
+        elif widget is getattr(self, widget_attr("project.name"), None):
+            self._follow_name(widget.value or "")
+        self.refresh()
+
+    def _follow_name(self, new: str) -> None:
+        new, old = new.strip(), self._last_name
+        self._syncing = True
+        try:
+            directory = getattr(self, widget_attr("project.directory"))
+            if (directory.value or "").strip() == RUNS_DIR + old:
+                _assign(directory, "value", RUNS_DIR + new)
+            if (self.stem_input.value or "").strip() in ("", old):
+                _assign(self.stem_input, "value", new)
+        finally:
+            self._syncing = False
+        self._last_name = new
+
+    def _restrict(self, name: str, allowed: Sequence[str]) -> List[str]:
+        widget = getattr(self, WIDGETS[name][0])
+        allowed, old = list(allowed), widget.value
+        self._set_items(widget, allowed)
+        if old in allowed:
+            _assign(widget, "value", old)
+            return []
+        default = gk.BY_NAME[name].default
+        new = default if default in allowed else allowed[0]
+        _assign(widget, "value", new)
+        return [f"{name} set to {new} ({old} is not available here)"] if old else []
+
+    def _show_casscf(self, shown: bool) -> None:
+        present = self.casscf_box in list(self.casscf_slot.children)
+        if shown and not present:
+            self.casscf_slot.add(self.casscf_box)
+        elif not shown and present:
+            self.casscf_slot.remove(self.casscf_box)
+
+    def refresh_controls(self) -> List[str]:
+        spec = self.collect()
+        casscf = spec.value("electronic.method") == "casscf"
+        triplets = gi.int_or_none(spec.value("electronic.triplets")) or 0
+        dynamics = spec.include_dynamics
+        spin_orbit = dynamics and triplets > 0
+        notes: List[str] = []
+        self._syncing = True
+        try:
+            notes += self._restrict("dynamics.coupling",
+                                    ("overlap", "nacdr") if casscf and not spin_orbit else ("overlap",))
+            notes += self._restrict("frequencies.method", ("auto", "finite_difference") if casscf
+                                    else gk.BY_NAME["frequencies.method"].choices)
+            notes += self._restrict("dynamics.gradient_transformation",
+                                    ("none",) if spin_orbit else ("ngt", "none"))
+            notes += self._restrict("dynamics.hopping", ("sharc", "none") if spin_orbit
+                                    else gk.BY_NAME["dynamics.hopping"].choices)
+            notes += self._restrict("dynamics.ekin_correction", ("parallel_vel",) if spin_orbit
+                                    else gk.BY_NAME["dynamics.ekin_correction"].choices)
+            notes += self._restrict("analysis.fit_population",
+                                    gk.BY_NAME["analysis.fit_population"].choices
+                                    if spec.value("analysis.estimator") == "complete"
+                                    else ("classical",))
+            enabled = {attr: dynamics for name, (attr, _) in WIDGETS.items()
+                       if name.startswith(("dynamics.", "analysis."))}
+            functional = getattr(self, widget_attr("electronic.functional"))
+            basis = getattr(self, widget_attr("electronic.basis"))
+            enabled[widget_attr("electronic.functional")] = not casscf
+            enabled["functional_custom_input"] = not casscf and functional.value == gk.CUSTOM
+            enabled["basis_custom_input"] = basis.value == gk.CUSTOM
+            enabled[widget_attr("electronic.grid_level")] = not casscf
+            for attr, on in enabled.items():
+                _assign(getattr(self, attr), "enabled", on)
+            for switch in self.state_switches["analysis.fit_states"]:
+                _assign(switch, "enabled", dynamics)
+            _assign(self.triplet_note_label, "text", TRIPLET_NOTE if spin_orbit else "")
+            self._show_casscf(casscf)
+        finally:
+            self._syncing = False
+        return notes
+
+    def _molecule_text(self) -> str:
+        if self.molecule is None:
+            return ("No geometry loaded: Load geometry... (.xyz, Gaussian input or output, .fchk, "
+                    ".pdb, .mol, .sdf)")
+        return (f"{self.molecule.formula}, {len(self.molecule.atoms)} atoms, from "
+                f"{self.molecule.source}")
+
+    def refresh(self) -> None:
+        notes = self.refresh_controls()
+        _assign(self.molecule_label, "text", self._molecule_text())
+        checked = gi.check(self.collect(), machine=self.machine or (None, None))
+        if notes:
+            self._status("; ".join(notes))
+        else:
+            self._status("Ready to save." if checked.ok else
+                         f"{len(checked.errors)} problem(s) to fix; Preview lists them.")
+
+    def _status(self, text: str) -> None:
+        _assign(self.status_label, "text", text)
+
+    # --- dialogs ------------------------------------------------------------
+    async def _show_error(self, title: str, message: str):
+        await self.window.dialog(toga.ErrorDialog(title, message))
+
+    async def _show_info(self, title: str, message: str):
+        await self.window.dialog(toga.InfoDialog(title, message))
+
+    async def _confirm(self, title: str, message: str) -> bool:
+        return bool(await self.window.dialog(toga.QuestionDialog(title, message)))
+
+    # --- stage overrides --------------------------------------------------------
+    def add_override_row(self, widget):
+        row = self._new_override_row()
+        self.override_rows.append(row)
+        self.overrides_box.add(row.box)
+        self.refresh()
+
+    def remove_override_row(self, widget):
+        if self.override_rows:
+            row = self.override_rows.pop()
+            self.overrides_box.remove(row.box)
+        self.refresh()
+
+    # --- files ------------------------------------------------------------------
+    async def browse_output_dir(self, widget):
+        try:
+            folder = await self.window.dialog(toga.SelectFolderDialog(
+                title="Folder for the gqteashmd input"))
+            if folder:
+                self.output_dir_input.value = str(folder)
+        except Exception as exc:
+            await self._show_error("Folder Selection Error", str(exc))
+
+    async def load_geometry(self, widget):
+        try:
+            path = await self.window.dialog(toga.OpenFileDialog(
+                title="Geometry of the molecule", file_types=list(gi.GEOMETRY_FILE_TYPES)))
+            if path:
+                notes = self.apply_geometry_file(path)
+                if notes:
+                    await self._show_info("Geometry Notes", "\n".join(notes))
+        except ValueError as exc:
+            await self._show_error("Geometry Error", str(exc))
+        except Exception as exc:
+            await self._show_error("File Selection Error", str(exc))
+
+    def apply_geometry_file(self, path) -> List[str]:
+        """Load a structure file; fill the charge (when the file gives it), the folder and, while
+        it is still the default, the project name. Returns notes for the user."""
+        path = Path(path)
+        molecule, charge, multiplicity, notes = gi.load_molecule(path)
+        self.molecule = molecule
+        self._syncing = True
+        try:
+            if charge is not None:
+                _assign(getattr(self, widget_attr("molecule.charge")), "value", str(charge))
+            if not (self.output_dir_input.value or "").strip():
+                _assign(self.output_dir_input, "value", str(path.resolve().parent))
+        finally:
+            self._syncing = False
+        if multiplicity not in (None, 1):
+            notes.append(f"{path.name} gives multiplicity {multiplicity}; gqteashmd takes "
+                         "closed-shell singlets only, so multiplicity stays 1.")
+        name_widget = getattr(self, widget_attr("project.name"))
+        if (name_widget.value or "").strip() == DEFAULT_NAME:
+            name = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in path.stem)
+            self._syncing = True
+            try:
+                _assign(name_widget, "value", name or DEFAULT_NAME)
+            finally:
+                self._syncing = False
+            self._follow_name(name or DEFAULT_NAME)
+        self.refresh()
+        self._status(f"Geometry loaded from {path.name}: {molecule.formula}, "
+                     f"{len(molecule.atoms)} atoms.")
+        return notes
+
+    def apply_input_file(self, path) -> List[str]:
+        """Open input...: a .toml into the form; returns the reader's problems."""
+        path = Path(path)
+        reopened = gi.read_toml_file(path)
+        self.load(reopened.spec)
+        self._syncing = True
+        try:
+            _assign(self.output_dir_input, "value", str(path.resolve().parent))
+            _assign(self.stem_input, "value", path.stem)
+        finally:
+            self._syncing = False
+        self.saved = None
+        _assign(self.messages_output, "value",
+                "\n".join(f"NOTE: {p}" for p in reopened.problems) or "Read without notes.")
+        self._status(f"{path.name} read into the form"
+                     + (f" with {len(reopened.problems)} note(s)." if reopened.problems else "."))
+        return reopened.problems
+
+    async def open_input(self, widget):
+        try:
+            path = await self.window.dialog(toga.OpenFileDialog(title="Open a gqteashmd input",
+                                                                file_types=["toml"]))
+            if path:
+                problems = self.apply_input_file(path)
+                if problems:
+                    await self._show_info("Read with Notes", "\n".join(f"- {p}" for p in problems))
+        except ValueError as exc:
+            await self._show_error("Open Input Error", str(exc))
+        except Exception as exc:
+            await self._show_error("File Selection Error", str(exc))
+
+    # --- preview, save, validate ---------------------------------------------------
+    def _stem(self, spec: gi.GqteashmdJobSpec) -> str:
+        return (self.stem_input.value or "").strip() or spec.value("project.name")
+
+    @staticmethod
+    def _warnings_text(checked: gi.Checked) -> str:
+        return "\n".join(f"WARNING: {w}" for w in checked.warnings) if checked.warnings else \
+            "No warnings."
+
+    async def preview(self, widget):
+        spec = self.collect()
+        checked = gi.check(spec, machine=self.machine or (None, None))
+        if not checked.ok:
+            await self._show_error("Input Error", "\n".join(f"- {e}" for e in checked.errors))
+            return
+        stem = self._stem(spec)
+        self.preview_output.value = gi.toml_text(spec, stem)
+        self.messages_output.value = self._warnings_text(checked)
+        self.tabs.current_tab = PREVIEW_TAB
+        self._status(f"Preview of {stem}.toml (not saved yet).")
+
+    async def save_input(self, widget) -> bool:
+        spec = self.collect()
+        checked = gi.check(spec, machine=self.machine or (None, None))
+        if not checked.ok:
+            await self._show_error("Input Error", "\n".join(f"- {e}" for e in checked.errors))
+            return False
+        stem = self._stem(spec)
+        try:
+            toml_path, xyz_path = gi.output_paths(self.output_dir_input.value, stem)
+        except ValueError as exc:
+            await self._show_error("Save Error", str(exc))
+            return False
+        existing = [p.name for p in (toml_path, xyz_path) if p.exists()]
+        if existing and not await self._confirm(
+                "Replace Files?", f"{', '.join(existing)} already exist in {toml_path.parent}. "
+                                  "Replace them?"):
+            return False
+        try:
+            toml_path, xyz_path, text = gi.write_files(spec, toml_path.parent, stem)
+        except ValueError as exc:
+            await self._show_error("Write Error", str(exc))
+            return False
+        self.saved = (toml_path, text)
+        self.preview_output.value = text
+        self.messages_output.value = "\n".join(["Written:", f"  {toml_path}", f"  {xyz_path}", "",
+                                                gi.next_steps(toml_path), "",
+                                                self._warnings_text(checked)])
+        self.tabs.current_tab = PREVIEW_TAB
+        self._status(f"Saved {toml_path.name} and {xyz_path.name}.")
+        return True
+
+    def _unsaved(self) -> bool:
+        if self.saved is None:
+            return True
+        try:
+            return gi.toml_text(self.collect(), self.saved[0].stem) != self.saved[1]
+        except ValueError:
+            return True
+
+    async def validate_with_gqteashmd(self, widget):
+        if gi.wsl_executable() is None:
+            await self._show_error("WSL Not Found", "wsl.exe was not found: the gqteashmd check needs "
+                                                    "WSL with gqteashmd installed. The builder's own "
+                                                    "checks still apply.")
+            return
+        if self._unsaved():
+            if not await self._confirm("Save First?", "gqteashmd checks the saved file. Save the "
+                                                      "input now?"):
+                return
+            if not await self.save_input(widget):
+                return
+        toml_path = self.saved[0]
+        distro = self.distro_selection.value or gi.DEFAULT_DISTRIBUTION
+        command = (self.command_input.value or "").strip() or gi.DEFAULT_COMMAND
+        self._status(f"Running gqteashmd validate on {toml_path.name} in WSL...")
+        _assign(self.validate_button, "enabled", False)
+        try:
+            result = await asyncio.to_thread(gi.run_validate, distro, command, toml_path)
+        finally:
+            _assign(self.validate_button, "enabled", True)
+        self.messages_output.value = result.text
+        self.tabs.current_tab = PREVIEW_TAB
+        if result.ok:
+            self._status(f"gqteashmd: {toml_path.name} is valid.")
+            await self._show_info("gqteashmd: valid", result.text)
+        else:
+            self._status(f"gqteashmd did not accept {toml_path.name} (exit code {result.exit_code}).")
+            await self._show_error("gqteashmd: not valid", result.text)
+
+    def closeTopLevel(self, widget):
+        self.window.close()
+
+
+def main():
+    """The builder on its own (a manual look, outside gqteaWinToga)."""
+    class _App(toga.App):
+        def startup(self):
+            self.main_window = toga.MainWindow(title="gqteashmd Input Builder (standalone)")
+            self.main_window.content = toga.Box()
+            self.main_window.show()
+            self.builder = GqteashmdInputBuilderUI()
+    return _App("gqteashmd Input Builder", "br.ueg.gqtea.gqteashmd_input_builder")
+
+
+if __name__ == "__main__":
+    main().main_loop()

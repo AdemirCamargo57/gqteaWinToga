@@ -1,0 +1,241 @@
+"""The gqteashmd Input Builder window, headless (stub widgets, no window)."""
+import asyncio
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import gqteashmdInput as gi
+import gqteashmdInputBuilder as gb
+import gqteashmdKeywords as gk
+from gqteashmd_shapes import SHAPES, WATER
+
+SRC = Path(__file__).resolve().parents[1]
+
+
+def stub(**kw):
+    return SimpleNamespace(**{"value": None, "items": [], "enabled": True, "text": "", **kw})
+
+
+class StubBox(SimpleNamespace):
+    def __init__(self):
+        super().__init__(children=[], enabled=True)
+
+    def add(self, *widgets):
+        self.children.extend(widgets)
+
+    def remove(self, *widgets):
+        for widget in widgets:
+            self.children.remove(widget)
+
+    def clear(self):
+        self.children.clear()
+
+
+def make_ui(tmp_path):
+    ui = gb.GqteashmdInputBuilderUI.__new__(gb.GqteashmdInputBuilderUI)
+    ui._init_state()
+    for attr, _ in gb.WIDGETS.values():
+        setattr(ui, attr, stub())
+    for attr in gb.CUSTOM_INPUTS.values():
+        setattr(ui, attr, stub(value=""))
+    for attr in gb.CONTROL_ATTRIBUTES:
+        setattr(ui, attr, stub(current_tab=0))
+    for attr in ("states_box", "fit_states_box", "overrides_box", "casscf_slot"):
+        setattr(ui, attr, StubBox())
+    ui.pause_switches = {s: stub(text=s, value=False) for s in gk.STAGE_NAMES}
+    ui._new_switch = lambda text: stub(text=text, value=False)
+    ui._new_override_row = lambda: SimpleNamespace(
+        box=stub(), stage=stub(value="prepare"), max_parallel_tasks=stub(value=""),
+        threads_per_task=stub(value=""), memory_mb_per_task=stub(value=""))
+    ui.dialogs, ui.answers = [], []
+
+    async def record(title, message):
+        ui.dialogs.append((title, message))
+
+    async def confirm(title, message):
+        ui.dialogs.append((title, message))
+        return ui.answers.pop(0) if ui.answers else True
+    ui._show_error = record
+    ui._show_info = record
+    ui._confirm = confirm
+    ui.load(gi.defaults(cores=8))
+    ui.output_dir_input.value = str(tmp_path)
+    return ui
+
+
+def change(ui, name, value):
+    widget = getattr(ui, gb.WIDGETS[name][0]) if name in gb.WIDGETS else getattr(ui, name)
+    widget.value = value
+    ui.on_field_change(widget)
+
+
+class TestWidgetTable:
+    def test_every_scalar_key_has_one_widget(self):
+        assert set(gb.WIDGETS) == {k.name for k in gi.SCALARS}
+        attrs = [attr for attr, _ in gb.WIDGETS.values()]
+        assert len(attrs) == len(set(attrs))
+
+    def test_defaults_round_trip(self, tmp_path):
+        spec = make_ui(tmp_path).collect()
+        assert spec.values == gi.defaults(cores=8).values and spec.include_dynamics
+
+    @pytest.mark.parametrize("name", sorted(SHAPES))
+    def test_every_shape_round_trips_through_the_widgets(self, tmp_path, name):
+        ui = make_ui(tmp_path)
+        ui.load(SHAPES[name])
+        assert gi.comparable(ui.collect()) == gi.comparable(SHAPES[name])
+        assert ui.collect().molecule == SHAPES[name].molecule
+
+    def test_a_custom_basis(self, tmp_path):
+        ui = make_ui(tmp_path)
+        ui.load(SHAPES["custom_names"])
+        assert ui.w_electronic_basis.value == gk.CUSTOM and ui.basis_custom_input.value == "cc-pvtz"
+        assert ui.collect().value("electronic.basis") == "cc-pvtz"
+
+
+class TestControls:
+    def test_casscf_shows_its_box_and_limits_the_choices(self, tmp_path):
+        ui = make_ui(tmp_path)
+        change(ui, "electronic.method", "casscf")
+        assert ui.casscf_box in ui.casscf_slot.children
+        assert ui.w_electronic_functional.enabled is False
+        assert "analytic" not in ui.w_frequencies_method.items
+        assert "nacdr" in ui.w_dynamics_coupling.items
+        change(ui, "electronic.method", "tda")
+        assert ui.casscf_box not in ui.casscf_slot.children
+        assert ui.w_dynamics_coupling.items == ["overlap"]
+
+    def test_triplets_with_dynamics_restrict_and_explain(self, tmp_path):
+        ui = make_ui(tmp_path)
+        change(ui, "electronic.triplets", "2")
+        assert ui.w_dynamics_gradient_transformation.value == "none"
+        assert ui.w_dynamics_hopping.items == ["sharc", "none"]
+        assert "gradient_transformation" in ui.status_label.text
+        assert ui.triplet_note_label.text == gb.TRIPLET_NOTE
+
+    def test_quantum_fit_needs_complete(self, tmp_path):
+        ui = make_ui(tmp_path)
+        assert ui.w_analysis_fit_population.items == ["classical"]
+        change(ui, "analysis.estimator", "complete")
+        assert ui.w_analysis_fit_population.items == ["classical", "quantum"]
+
+    def test_leaving_out_dynamics_disables_dynamics_and_analysis(self, tmp_path):
+        ui = make_ui(tmp_path)
+        change(ui, "dynamics_switch", False)
+        assert ui.w_dynamics_dt_fs.enabled is False and ui.w_analysis_estimator.enabled is False
+        assert ui.collect().include_dynamics is False
+
+    def test_singlets_rebuild_the_state_switches(self, tmp_path):
+        ui = make_ui(tmp_path)
+        change(ui, "electronic.singlets", "4")
+        assert [s.text for s in ui.states_box.children] == ["S1", "S2", "S3"]
+        ui.state_switches["selection.states"][1].value = True
+        change(ui, "electronic.singlets", "3")
+        assert [s.text for s in ui.states_box.children] == ["S1", "S2"]
+        assert ui.collect().states == ("S2",)
+
+    def test_a_state_beyond_the_singlets_is_kept_for_the_check(self, tmp_path):
+        ui = make_ui(tmp_path)
+        ui.load(gi.changed(SHAPES["pause_after"], states=("S5",)))
+        assert ui.collect().states == ("S5",)
+        assert "problem" in ui.status_label.text
+
+    def test_the_name_drives_directory_and_file_name_until_edited(self, tmp_path):
+        ui = make_ui(tmp_path)
+        change(ui, "project.name", "water")
+        assert ui.w_project_directory.value == "~/gqteashmd-runs/water"
+        assert ui.stem_input.value == "water"
+        change(ui, "project.directory", "/data/runs")
+        change(ui, "project.name", "water2")
+        assert ui.w_project_directory.value == "/data/runs"
+
+    def test_overrides(self, tmp_path):
+        ui = make_ui(tmp_path)
+        ui.add_override_row(None)
+        row = ui.override_rows[0]
+        row.stage.value, row.threads_per_task.value = "dynamics", "2"
+        assert ui.collect().overrides == (gi.StageOverride("dynamics", "", "2", ""),)
+        ui.remove_override_row(None)
+        assert ui.collect().overrides == () and ui.overrides_box.children == []
+
+
+class TestFilesAndActions:
+    def test_apply_geometry_fills_name_folder_and_charge(self, tmp_path):
+        ui = make_ui(tmp_path)
+        gjf = tmp_path / "cation.gjf"
+        gjf.write_text("# HF/STO-3G\n\ncation\n\n1 2\nO 0 0 0.1173\nH 0 0.7572 -0.4692\n"
+                       "H 0 -0.7572 -0.4692\n\n")
+        notes = ui.apply_geometry_file(gjf)
+        assert ui.molecule.formula == "OH2" and ui.w_molecule_charge.value == "1"
+        assert ui.w_project_name.value == "cation" and ui.stem_input.value == "cation"
+        assert any("multiplicity 2" in n for n in notes)
+        assert ui.w_molecule_multiplicity.value == "1"
+
+    def test_preview_errors_go_to_a_dialog(self, tmp_path):
+        ui = make_ui(tmp_path)
+        asyncio.run(ui.preview(None))
+        assert ui.dialogs[0][0] == "Input Error" and "Load a geometry" in ui.dialogs[0][1]
+
+    def test_preview_fills_the_preview_tab(self, tmp_path):
+        ui = make_ui(tmp_path)
+        ui.load(SHAPES["pause_after"])
+        asyncio.run(ui.preview(None))
+        assert ui.preview_output.value.startswith("# gqteashmd 0.2.0 input")
+        assert ui.tabs.current_tab == gb.PREVIEW_TAB and not ui.dialogs
+
+    def test_save_writes_both_files_and_says_what_next(self, tmp_path):
+        ui = make_ui(tmp_path)
+        ui.load(SHAPES["pause_after"])
+        ui.stem_input.value = "water"
+        assert asyncio.run(ui.save_input(None)) is True
+        assert (tmp_path / "water.toml").is_file() and (tmp_path / "water.xyz").is_file()
+        assert "gqteashmd validate water.toml" in ui.messages_output.value
+        assert ui.saved[0] == tmp_path / "water.toml"
+
+    def test_existing_files_are_kept_unless_confirmed(self, tmp_path):
+        ui = make_ui(tmp_path)
+        ui.load(SHAPES["pause_after"])
+        ui.stem_input.value = "water"
+        (tmp_path / "water.toml").write_text("mine")
+        ui.answers = [False]
+        assert asyncio.run(ui.save_input(None)) is False
+        assert (tmp_path / "water.toml").read_text() == "mine"
+
+    def test_open_input_restores_the_form(self, tmp_path):
+        gi.write_files(SHAPES["h2cs_soc_dynamics"], tmp_path, "h2cs")
+        ui = make_ui(tmp_path)
+        problems = ui.apply_input_file(tmp_path / "h2cs.toml")
+        assert problems == []
+        assert gi.comparable(ui.collect()) == gi.comparable(SHAPES["h2cs_soc_dynamics"])
+        assert ui.stem_input.value == "h2cs" and ui.molecule.formula == "SCH2"
+
+    def test_validate_saves_first_then_shows_gqteashmd(self, tmp_path, monkeypatch):
+        ui = make_ui(tmp_path)
+        ui.load(SHAPES["pause_after"])
+        ui.stem_input.value = "water"
+        monkeypatch.setattr(gi, "wsl_executable", lambda: "wsl.exe")
+        seen = []
+
+        def fake(distro, command, path):
+            seen.append(Path(path))
+            return gi.ValidateResult(True, 0, "Input file /mnt/x/water.toml is valid.")
+        monkeypatch.setattr(gi, "run_validate", fake)
+        ui.answers = [True]
+        asyncio.run(ui.validate_with_gqteashmd(None))
+        assert seen == [tmp_path / "water.toml"]
+        assert ui.dialogs[-1] == ("gqteashmd: valid", "Input file /mnt/x/water.toml is valid.")
+
+    def test_validate_without_wsl(self, tmp_path, monkeypatch):
+        ui = make_ui(tmp_path)
+        monkeypatch.setattr(gi, "wsl_executable", lambda: None)
+        asyncio.run(ui.validate_with_gqteashmd(None))
+        assert ui.dialogs[0][0] == "WSL Not Found"
+
+
+def test_the_window_imports_toga():
+    code = "import sys, gqteashmdInputBuilder; print('toga' in sys.modules)"
+    done = subprocess.run([sys.executable, "-c", code], cwd=SRC, capture_output=True, text=True)
+    assert done.stdout.strip() == "True", done.stderr
