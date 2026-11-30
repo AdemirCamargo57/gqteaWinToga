@@ -33,6 +33,8 @@ NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
 DFT_GRID_MINIMUM = 5
 SMALL_ENSEMBLE = 50
 ACCEPTANCE_GUESS = 0.3
+MAX_COUNTED_NCAS = 64          # above these the CASSCF state counts are estimated first
+MAX_COUNTED_NELECAS = 128      # (_count_is_far_above)
 
 
 def scalar_keys() -> Tuple[gk.KeySpec, ...]:
@@ -322,6 +324,31 @@ def _resource_problems(v: Dict[str, Any], rows) -> List[str]:
     return problems
 
 
+def _count_is_far_above(requested: int, ncas: int, nelecas: int, spin: str) -> bool:
+    """Whether the Weyl count of a large active space (above MAX_COUNTED_NCAS orbitals or
+    MAX_COUNTED_NELECAS electrons) is far above the requested states, from a log-gamma estimate.
+
+    Above those sizes the exact binomials of an absurd active space (ncas = 10**6) take minutes,
+    and the count is astronomically larger than any singlets or triplets value a user types, so
+    the exact count is skipped. The estimate decides only with a margin of a factor e, and a large
+    ncas with few electrons (CAS(2,65) has 2145 singlet states) still gets the exact count, so
+    skipping cannot accept a file that gqteashmd refuses for the count."""
+    if ncas <= MAX_COUNTED_NCAS and nelecas <= MAX_COUNTED_NELECAS:
+        return False
+    n, half = ncas, nelecas // 2
+
+    def log_comb(a: int, b: int) -> float:
+        return math.lgamma(a + 1) - math.lgamma(b + 1) - math.lgamma(a - b + 1)
+    if spin == "singlet":
+        log_count = log_comb(n + 1, half) + log_comb(n + 1, half + 1) - math.log(n + 1)
+    elif half < 1 or half + 2 > n + 1:
+        return False
+    else:
+        log_count = (math.log(3) + log_comb(n + 1, half - 1) + log_comb(n + 1, half + 2)
+                     - math.log(n + 1))
+    return requested < 1 or math.log(requested) < log_count - 1
+
+
 def _electronic_problems(v: Dict[str, Any]) -> List[str]:
     problems = []
     method = v.get("electronic.method")
@@ -338,16 +365,15 @@ def _electronic_problems(v: Dict[str, Any]) -> List[str]:
                 problems.append(f"electronic.casscf.nelecas = {nel} must be at most 2 × ncas = "
                                 f"{2 * ncas}")
             if not nel % 2 and nel <= 2 * ncas:
-                available = gk.n_singlet_csfs(ncas, nel)
-                if singlets is not None and singlets > available:
-                    problems.append(f"electronic.singlets = {singlets} exceeds the {available} "
-                                    f"singlet states of CAS({nel},{ncas}) (nelecas = {nel}, "
-                                    f"ncas = {ncas})")
-                available_t = gk.n_triplet_csfs(ncas, nel)
-                if triplets is not None and triplets > available_t:
-                    problems.append(f"electronic.triplets = {triplets} exceeds the {available_t} "
-                                    f"triplet states of CAS({nel},{ncas}) (nelecas = {nel}, "
-                                    f"ncas = {ncas})")
+                for requested, count, spin in ((singlets, gk.n_singlet_csfs, "singlet"),
+                                               (triplets, gk.n_triplet_csfs, "triplet")):
+                    if requested is None or _count_is_far_above(requested, ncas, nel, spin):
+                        continue
+                    available = count(ncas, nel)
+                    if requested > available:
+                        problems.append(f"electronic.{spin}s = {requested} exceeds the "
+                                        f"{available} {spin} states of CAS({nel},{ncas}) "
+                                        f"(nelecas = {nel}, ncas = {ncas})")
     if singlets is not None and singlets < 2:
         problems.append("the excitations stage needs at least one excited state: [electronic] "
                         "singlets must be >= 2")

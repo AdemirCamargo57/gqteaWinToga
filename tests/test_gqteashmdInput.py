@@ -154,6 +154,26 @@ class TestCrossFieldRules:
                           include_dynamics=False)
         one_error(spec, "electronic.triplets = 2 exceeds the 1 triplet states of CAS(2,2)")
 
+    def test_an_absurd_active_space_does_not_freeze_the_checks(self):
+        import time
+        spec = gi.changed(shape("e", ETHYLENE_CASSCF, molecule=ETHYLENE),
+                          {"electronic.casscf.ncas": str(10**6),
+                           "electronic.casscf.nelecas": str(10**6)})
+        start = time.perf_counter()
+        gi.check(spec, machine=NO_MACHINE)
+        assert time.perf_counter() - start < 1.0
+
+    def test_a_large_active_space_with_few_electrons_is_still_counted(self):
+        """CAS(2,65) has 2145 singlet and 2080 triplet states: not astronomically many."""
+        base = gi.changed(shape("e", ETHYLENE_CASSCF, molecule=ETHYLENE),
+                          {"electronic.casscf.ncas": "65", "electronic.casscf.nelecas": "2"},
+                          include_dynamics=False)
+        one_error(gi.changed(base, {"electronic.singlets": "3000"}),
+                  "electronic.singlets = 3000 exceeds the 2145 singlet states of CAS(2,65)")
+        one_error(gi.changed(base, {"electronic.triplets": "2100"}),
+                  "electronic.triplets = 2100 exceeds the 2080 triplet states of CAS(2,65)")
+        assert not any("exceeds" in e for e in errors(gi.changed(base, {"electronic.singlets": "2145"})))
+
     def test_nelecas_at_most_twice_ncas(self):
         spec = gi.changed(shape("e", ETHYLENE_CASSCF, molecule=ETHYLENE),
                           {"electronic.casscf.nelecas": "6"})
