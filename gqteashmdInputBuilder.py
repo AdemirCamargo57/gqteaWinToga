@@ -237,8 +237,7 @@ class GqteashmdInputBuilderUI:
                                                        style=Pack(flex=1, font_family="monospace"))
         preview = toga.Box(children=[self.preview_output, self.messages_output],
                            style=Pack(direction=COLUMN, margin=10, flex=1))
-        help_box = toga.MultilineTextInput(readonly=True, style=Pack(flex=1), value=getattr(
-            HelpGqteaWin, "help_gqteashmd_input", ""))
+        help_box = toga.MultilineTextInput(readonly=True, style=Pack(flex=1), value=HelpGqteaWin.help_gqteashmd_input)
         self.tabs = toga.OptionContainer(content=list(zip(TAB_TITLES, panels + [preview, help_box])),
                                          style=Pack(flex=1))
         self.stem_input = toga.TextInput(value=DEFAULT_NAME, style=Pack(width=220),

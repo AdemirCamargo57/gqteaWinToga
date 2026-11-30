@@ -239,3 +239,11 @@ def test_the_window_imports_toga():
     code = "import sys, gqteashmdInputBuilder; print('toga' in sys.modules)"
     done = subprocess.run([sys.executable, "-c", code], cwd=SRC, capture_output=True, text=True)
     assert done.stdout.strip() == "True", done.stderr
+
+
+def test_the_help_text_names_the_buttons_and_the_rules():
+    from help import HelpGqteaWin
+    text = HelpGqteaWin.help_gqteashmd_input
+    for phrase in ("GQTEASHMD INPUT BUILDER", "Load geometry", "Open input", "Preview", "Save",
+                   "Validate with gqteashmd", "~/gqteashmd-runs", "gqteashmd validate"):
+        assert phrase in text, phrase
