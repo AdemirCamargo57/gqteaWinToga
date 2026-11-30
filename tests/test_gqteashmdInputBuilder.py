@@ -235,6 +235,33 @@ class TestFilesAndActions:
         assert gi.comparable(ui.collect()) == gi.comparable(SHAPES["h2cs_soc_dynamics"])
         assert ui.stem_input.value == "h2cs" and ui.molecule.formula == "SCH2"
 
+    def test_open_input_lists_the_values_the_window_changes(self, tmp_path):
+        """The final review's probe 3d: nacdr with tda and a quantum fit with the censored
+        estimator are not offered; reopening says so instead of changing them silently."""
+        spec = gi.changed(SHAPES["water_cis_no_dynamics"], include_dynamics=True)
+        text = gi.toml_text(spec, "r").replace('fit_population = "classical"',
+                                               'fit_population = "quantum"')
+        text = text.replace('coupling = "overlap"', 'coupling = "nacdr"')
+        (tmp_path / "r.toml").write_text(text, encoding="utf-8", newline="\n")
+        (tmp_path / "r.xyz").write_text(gi.xyz_text(WATER, "r"), encoding="utf-8", newline="\n")
+        ui = make_ui(tmp_path)
+        problems = ui.apply_input_file(tmp_path / "r.toml")
+        assert ui.w_dynamics_coupling.value == "overlap"
+        assert ui.w_analysis_fit_population.value == "classical"
+        assert "dynamics.coupling set to overlap (nacdr is not available here)" in problems
+        assert "analysis.fit_population set to classical (quantum is not available here)" in problems
+        assert len(problems) == 2 and "with 2 note(s)" in ui.status_label.text
+        assert "NOTE: dynamics.coupling set to overlap" in ui.messages_output.value
+        ui.answers = []
+        ui.window = SimpleNamespace(dialog=None)
+
+        async def pick(dialog):
+            return tmp_path / "r.toml"
+        ui.window.dialog = pick
+        asyncio.run(ui.open_input(None))
+        assert ui.dialogs[-1][0] == "Read with Notes"
+        assert "- dynamics.coupling set to overlap (nacdr is not available here)" in ui.dialogs[-1][1]
+
     def test_invalid_reopened_list_entries_are_listed_and_leave_save_possible(self, tmp_path):
         gi.write_files(SHAPES["pause_after"], tmp_path, "bad")
         path = tmp_path / "bad.toml"

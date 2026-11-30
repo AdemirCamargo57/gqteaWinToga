@@ -330,7 +330,9 @@ class GqteashmdInputBuilderUI:
             overrides=overrides, include_dynamics=bool(self.dynamics_switch.value),
             molecule=self.molecule)
 
-    def load(self, spec: gi.GqteashmdJobSpec) -> None:
+    def load(self, spec: gi.GqteashmdJobSpec) -> List[str]:
+        """Put a spec into the widgets; returns the notes of the values the window changed
+        (a choice it does not offer with these settings, see refresh_controls)."""
         self._syncing = True
         try:
             for name in RESTRICTED:
@@ -359,7 +361,7 @@ class GqteashmdInputBuilderUI:
             self._last_name = spec.value("project.name")
         finally:
             self._syncing = False
-        self.refresh()
+        return self.refresh()
 
     # --- live updates ---------------------------------------------------------
     def on_field_change(self, widget):
@@ -463,7 +465,7 @@ class GqteashmdInputBuilderUI:
         return (f"{self.molecule.formula}, {len(self.molecule.atoms)} atoms, from "
                 f"{self.molecule.source}")
 
-    def refresh(self) -> None:
+    def refresh(self) -> List[str]:
         notes = self.refresh_controls()
         _assign(self.molecule_label, "text", self._molecule_text())
         checked = gi.check(self.collect(), machine=self.machine or (None, None))
@@ -472,6 +474,7 @@ class GqteashmdInputBuilderUI:
         else:
             self._status("Ready to save." if checked.ok else
                          f"{len(checked.errors)} problem(s) to fix; Preview lists them.")
+        return notes
 
     def _status(self, text: str) -> None:
         _assign(self.status_label, "text", text)
@@ -557,7 +560,7 @@ class GqteashmdInputBuilderUI:
         """Open input...: a .toml into the form; returns the reader's problems."""
         path = Path(path)
         reopened = gi.read_toml_file(path)
-        self.load(reopened.spec)
+        problems = reopened.problems + self.load(reopened.spec)
         self._syncing = True
         try:
             _assign(self.output_dir_input, "value", str(path.resolve().parent))
@@ -566,10 +569,10 @@ class GqteashmdInputBuilderUI:
             self._syncing = False
         self.saved = None
         _assign(self.messages_output, "value",
-                "\n".join(f"NOTE: {p}" for p in reopened.problems) or "Read without notes.")
+                "\n".join(f"NOTE: {p}" for p in problems) or "Read without notes.")
         self._status(f"{path.name} read into the form"
-                     + (f" with {len(reopened.problems)} note(s)." if reopened.problems else "."))
-        return reopened.problems
+                     + (f" with {len(problems)} note(s)." if problems else "."))
+        return problems
 
     async def open_input(self, widget):
         try:
