@@ -2595,6 +2595,44 @@ and Excitation tabs).
 
 """ + help_fukui_input
 
+    help_gqteashmd_input = """GQTEASHMD INPUT BUILDER
+
+Writes the input file of gqteashmd, the group's surface-hopping molecular dynamics program
+(gqteashmd 0.2.0, Linux/WSL), and checks that gqteashmd will accept it.
+
+1. Load geometry...: any structure file the app reads (.xyz, a Gaussian input or output, .fchk,
+   .pdb, .mol, .sdf). Its charge is taken when the file gives one. gqteashmd takes closed-shell
+   singlet molecules only (multiplicity 1).
+2. Fill the tabs. Every key of the gqteashmd input is there with gqteashmd's default, except
+   total_cores and total_memory_mb, which gqteashmd has no default for: the builder fills them
+   from this PC. The Advanced box at the bottom of each tab holds the keys most runs leave alone.
+   Choices are dropdowns. The form restricts some choices (for example, no 'nacdr' couplings
+   without CASSCF, and only the spin-orbit settings when triplets are in the dynamics) and the
+   checks catch the rest (for example, hopping = fssh without coupling = nacdr).
+3. Preview shows the file and any warnings; Save writes <name>.toml and <name>.xyz into the output
+   folder (UTF-8, Linux line endings) and reads the file back to check it.
+4. Validate with gqteashmd (optional, needs WSL with gqteashmd installed) runs
+   'gqteashmd validate' on the saved file and shows its answer.
+
+Include the [dynamics] table (Dynamics tab): switched off, no [dynamics] table is written, so
+gqteashmd stops after the initial-state selection; the dynamics and analysis stages do not run
+and their controls are disabled.
+
+Validate's fields (Advanced box of the first tab): WSL distribution chooses the WSL
+distribution that has gqteashmd; gqteashmd command is typed in WSL before 'validate <file>'.
+The default command activates the conda environment gqteashmd-0.2.0
+(conda activate gqteashmd-0.2.0 && gqteashmd): edit it to match your install.
+
+Open input... reads an existing gqteashmd .toml back into the form; keys it does not know and
+invalid values are listed, never dropped silently.
+
+Where the project runs: gqteashmd refuses a project directory on a Windows drive (/mnt/c) or under
+OneDrive. The default, ~/gqteashmd-runs/<name>, is in your Linux home in WSL.
+
+Then, in WSL: cd to the folder of the .toml, run 'gqteashmd validate <name>.toml' and
+'gqteashmd run <name>.toml'. The gqteashmd user manual and student guide are on its website.
+"""
+
     help_runatom = """VANDERBILT USPP GENERATOR (runatom, USPP 7.3.6)
 
 Generates an ultrasoft pseudopotential with D. Vanderbilt's program runatom,

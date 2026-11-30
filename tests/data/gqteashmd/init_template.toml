@@ -1,0 +1,98 @@
+# gqteashmd input file. Paths are relative to this file.
+schema_version = 1
+
+[project]
+name = "my_molecule"          # letters, digits, _ . -
+directory = "run"             # results go here; use a local Linux disk (not OneDrive, not /mnt/c)
+seed = 12345                  # master random seed for the whole workflow
+
+[molecule]
+geometry = "molecule.xyz"     # XYZ file, Angstrom
+charge = 0
+multiplicity = 1
+
+[resources]
+total_cores = 8               # REQUIRED: cores of this workstation you allow gqteashmd to use
+total_memory_mb = 16000       # REQUIRED: RAM (MB) you allow gqteashmd to use
+max_parallel_tasks = 1        # tasks running at the same time
+threads_per_task = 1          # OpenMP/BLAS threads per task
+memory_mb_per_task = 2000     # passed to PySCF as max_memory (MB)
+# Per-stage overrides (unset keys use the values above), e.g.:
+# [resources.stages.prepare]
+# threads_per_task = 2
+
+[execution]
+max_attempts = 2              # attempts per task for retryable failures
+stop_grace_period_s = 30.0    # time running tasks get to stop after `gqteashmd stop`
+min_free_disk_mb = 1000      # refuse to start with less free disk space (MB)
+
+[workflow]
+pause_after = []              # stage names to pause after for review, e.g. ["selection"]
+
+# Electronic structure (used by optimize, frequencies and the later quantum-chemistry stages):
+[electronic]
+method = "tda"                # "casscf" | "tda" | "tddft"
+basis = "def2-svp"
+functional = "b3lyp"          # not used by method = "casscf"; use "hf" for CIS/TDHF
+singlets = 3                  # number of singlet states INCLUDING S0
+# CASSCF alternative (replace the block above):
+# [electronic]
+# method = "casscf"
+# basis = "6-31g*"
+# singlets = 2
+# [electronic.casscf]
+# ncas = 2                      # active orbitals
+# nelecas = 2                   # active electrons
+
+[optimize]
+enabled = true                # false: use the input geometry as it is
+max_steps = 100
+convergence = "GAU"           # geomeTRIC set: GAU, GAU_LOOSE, GAU_TIGHT, GAU_VERYTIGHT, ...
+
+[frequencies]
+method = "auto"               # "auto" | "analytic" | "finite_difference" (no analytic for casscf)
+fd_step_bohr = 0.005          # displacement for finite differences
+imaginary_cutoff_cm1 = 20.0   # imaginary modes above this wavenumber are errors
+
+[sampling]
+n_samples = 200               # number of Wigner-sampled initial geometries and velocities
+temperature_K = 0.0           # 0 = zero-point (vibrational ground state) distribution
+low_frequency_cutoff_cm1 = 10.0   # modes below this wavenumber are not sampled
+
+[excitations]
+include_reference = true      # also compute the vertical excitations at the reference geometry
+samples_per_task = 1          # samples per task (raise for cheap methods: start-up dominates)
+max_failed_fraction = 0.05    # stop if more samples than this fraction fail
+broadening_fwhm_eV = 0.1      # Gaussian width (FWHM) of the nuclear-ensemble spectrum
+spectrum_step_eV = 0.01       # energy grid step of the spectrum
+
+[selection]
+# n_samples x (number of states) x acceptance (typically 0.1-0.3) must reach n_trajectories,
+# or the stage stops (set allow_fewer = true to accept fewer). f_over_dE2 favours low-energy
+# pairs: set energy_window_eV around the band of interest.
+mode = "bright"               # "bright": accept by oscillator strength; "fixed": one state
+weighting = "f_over_dE2"      # "f_over_dE2" (SHARC excite.py-compatible) or "f"
+# states = ["S1", "S2"]       # candidate excited states (default: all excited singlets)
+# energy_window_eV = [4.5, 6.0]   # accepted excitation energy range (default: none)
+n_trajectories = 100          # number of trajectories to start
+allow_fewer = false           # accept fewer trajectories if too few pass the selection
+
+# [dynamics]                         # remove the leading '# ' to run trajectories
+# tmax_fs = 100.0                    # must be a multiple of dt_fs
+# dt_fs = 0.5
+# coupling = "overlap"               # "nacdr" needs method = "casscf"
+# hopping = "sharc"
+# decoherence = "edc"
+# hop_energy = "current"             # or "previous": SHARC 4.1's convention at a hop
+# gradient_transformation = "ngt"    # "none" is required with [electronic] triplets > 0
+# eselect_eV = 0.5                   # gradients only within 0.5 eV of the active state
+# energy_drift_limit_eV = 0.5
+# energy_jump_limit_eV = 0.1         # reject a step whose E_tot jumps by more
+
+# [analysis]                         # optional; runs after dynamics by default
+# fit_states = ["S1", "S2"]          # fitted population (default: every excited state)
+# fit_population = "classical"       # or "quantum"
+# estimator = "censored"             # or "complete": only finished trajectories
+# n_bootstrap = 1000
+# energy_jump_eV = 0.1               # flag trajectories with a larger E_tot jump
+# exclude_energy_jumps = false
