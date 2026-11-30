@@ -1,5 +1,7 @@
 # gqteashmd Input Builder
 
+> **Erratum (implementation, plan rulings PR1-PR6):** Save uses the Gaussian builder's *File name (stem)* and *Output folder* fields instead of a save dialog (PR1); Preview fills a Preview tab instead of a separate window (PR2); with `[dynamics]` left out the dynamics and analysis controls are disabled one by one, not the tabs (PR3); the path conversion is `linux_path`, not `wslpath` (PR4); the machine warning compares `total_cores` and `total_memory_mb` with this PC (PR5); the dev-time scripts use the clean gqteashmd 0.2.0 environment `~/release_check/0.2.0/env` (PR6). The project-directory OneDrive rule matches gqteashmd's preflight exactly (a path component equal to `OneDrive` or starting with `OneDrive - `, case-insensitive), not any component starting with "onedrive" (fix `5022414`, found in the Task 3 review).
+
 Date: 2026-11-30. A new tool on the **Inputs** tab that writes the TOML input file of gqteashmd, the
 group's surface-hopping molecular dynamics program (Linux, run under WSL here), and checks that the file
 is valid for it.
