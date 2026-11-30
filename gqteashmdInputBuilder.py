@@ -287,6 +287,12 @@ class GqteashmdInputBuilderUI:
             _assign(switch, "value", switch.text in checked)
         self._extra_states[name] = [s for s in checked if s not in labels]
 
+    @staticmethod
+    def _above(state: str, singlets: int) -> bool:
+        """S<n> with n >= singlets (S0..S<singlets-1> exist)."""
+        match = gi.STATE_LABEL.match(state)
+        return bool(match) and int(match.group(1)) >= singlets
+
     def _checked(self, name: str) -> Tuple[str, ...]:
         on = [s.text for s in self.state_switches[name] if s.value]
         return tuple(on + self._extra_states[name])
@@ -363,8 +369,14 @@ class GqteashmdInputBuilderUI:
             self._syncing = True
             try:
                 n = self._n_excited(widget.value)
+                singlets = gi.int_or_none(widget.value)
                 for name in STATE_LISTS:
-                    self._set_state_switches(name, n, self._checked(name))
+                    checked = self._checked(name)
+                    if singlets is not None:
+                        # The count is typed: states above it go (spec 2.2). While it does not
+                        # parse they stay as hidden extras, so a retyped count keeps them.
+                        checked = tuple(s for s in checked if not self._above(s, singlets))
+                    self._set_state_switches(name, n, checked)
             finally:
                 self._syncing = False
         elif widget is getattr(self, widget_attr("project.name"), None):

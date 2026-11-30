@@ -137,6 +137,29 @@ class TestControls:
         assert [s.text for s in ui.states_box.children] == ["S1", "S2"]
         assert ui.collect().states == ("S2",)
 
+    def test_lowering_singlets_drops_the_states_above_it(self, tmp_path):
+        ui = make_ui(tmp_path)
+        ui.molecule = WATER
+        change(ui, "electronic.singlets", "4")
+        for name in gb.STATE_LISTS:
+            ui.state_switches[name][2].value = True          # S3
+        change(ui, "electronic.singlets", "3")
+        assert ui.collect().states == () and ui.collect().fit_states == ()
+        assert not any("S3" in e for e in gi.check(ui.collect(), machine=(None, None)).errors)
+        change(ui, "electronic.singlets", "4")
+        assert ui.collect().states == ()                      # gone for good
+
+    def test_a_state_survives_while_singlets_is_being_typed(self, tmp_path):
+        ui = make_ui(tmp_path)
+        change(ui, "electronic.singlets", "4")
+        for name in gb.STATE_LISTS:
+            ui.state_switches[name][2].value = True
+        change(ui, "electronic.singlets", "")                 # being retyped
+        assert ui.collect().states == ("S3",)
+        change(ui, "electronic.singlets", "4")
+        assert ui.collect().states == ("S3",) and ui.collect().fit_states == ("S3",)
+        assert ui.state_switches["selection.states"][2].value is True
+
     def test_a_state_beyond_the_singlets_is_kept_for_the_check(self, tmp_path):
         ui = make_ui(tmp_path)
         ui.load(gi.changed(SHAPES["pause_after"], states=("S5",)))
