@@ -1,0 +1,789 @@
+{
+ "gqteashmd": "0.2.0",
+ "tables": {
+  "project": {
+   "name": {
+    "type": "str",
+    "choices": null,
+    "default": null,
+    "required": true,
+    "bounds": {
+     "pattern": "^[A-Za-z0-9_.-]+$"
+    }
+   },
+   "directory": {
+    "type": "path",
+    "choices": null,
+    "default": null,
+    "required": true,
+    "bounds": {}
+   },
+   "seed": {
+    "type": "int",
+    "choices": null,
+    "default": 12345,
+    "required": false,
+    "bounds": {
+     "ge": 0
+    }
+   }
+  },
+  "molecule": {
+   "geometry": {
+    "type": "path",
+    "choices": null,
+    "default": null,
+    "required": true,
+    "bounds": {}
+   },
+   "charge": {
+    "type": "int",
+    "choices": null,
+    "default": 0,
+    "required": false,
+    "bounds": {}
+   },
+   "multiplicity": {
+    "type": "int",
+    "choices": null,
+    "default": 1,
+    "required": false,
+    "bounds": {
+     "ge": 1
+    }
+   }
+  },
+  "resources": {
+   "total_cores": {
+    "type": "int",
+    "choices": null,
+    "default": null,
+    "required": true,
+    "bounds": {
+     "ge": 1
+    }
+   },
+   "total_memory_mb": {
+    "type": "int",
+    "choices": null,
+    "default": null,
+    "required": true,
+    "bounds": {
+     "ge": 100
+    }
+   },
+   "max_parallel_tasks": {
+    "type": "int",
+    "choices": null,
+    "default": 1,
+    "required": false,
+    "bounds": {
+     "ge": 1
+    }
+   },
+   "threads_per_task": {
+    "type": "int",
+    "choices": null,
+    "default": 1,
+    "required": false,
+    "bounds": {
+     "ge": 1
+    }
+   },
+   "memory_mb_per_task": {
+    "type": "int",
+    "choices": null,
+    "default": 2000,
+    "required": false,
+    "bounds": {
+     "ge": 100
+    }
+   }
+  },
+  "resources.stages": {
+   "max_parallel_tasks": {
+    "type": "int",
+    "choices": null,
+    "default": null,
+    "required": false,
+    "bounds": {
+     "ge": 1
+    }
+   },
+   "threads_per_task": {
+    "type": "int",
+    "choices": null,
+    "default": null,
+    "required": false,
+    "bounds": {
+     "ge": 1
+    }
+   },
+   "memory_mb_per_task": {
+    "type": "int",
+    "choices": null,
+    "default": null,
+    "required": false,
+    "bounds": {
+     "ge": 100
+    }
+   }
+  },
+  "execution": {
+   "max_attempts": {
+    "type": "int",
+    "choices": null,
+    "default": 2,
+    "required": false,
+    "bounds": {
+     "ge": 1
+    }
+   },
+   "poll_interval_s": {
+    "type": "float",
+    "choices": null,
+    "default": 0.5,
+    "required": false,
+    "bounds": {
+     "gt": 0
+    }
+   },
+   "stop_grace_period_s": {
+    "type": "float",
+    "choices": null,
+    "default": 30.0,
+    "required": false,
+    "bounds": {
+     "ge": 0
+    }
+   },
+   "min_free_disk_mb": {
+    "type": "int",
+    "choices": null,
+    "default": 1000,
+    "required": false,
+    "bounds": {
+     "ge": 0
+    }
+   }
+  },
+  "workflow": {
+   "pause_after": {
+    "type": "list[str]",
+    "choices": null,
+    "default": [],
+    "required": false,
+    "bounds": {}
+   }
+  },
+  "electronic": {
+   "method": {
+    "type": "choice",
+    "choices": [
+     "casscf",
+     "tda",
+     "tddft"
+    ],
+    "default": null,
+    "required": true,
+    "bounds": {}
+   },
+   "basis": {
+    "type": "str",
+    "choices": null,
+    "default": null,
+    "required": true,
+    "bounds": {
+     "min_length": 1
+    }
+   },
+   "functional": {
+    "type": "str",
+    "choices": null,
+    "default": null,
+    "required": false,
+    "bounds": {}
+   },
+   "singlets": {
+    "type": "int",
+    "choices": null,
+    "default": null,
+    "required": true,
+    "bounds": {
+     "ge": 1
+    }
+   },
+   "triplets": {
+    "type": "int",
+    "choices": null,
+    "default": 0,
+    "required": false,
+    "bounds": {
+     "ge": 0
+    }
+   },
+   "grid_level": {
+    "type": "int",
+    "choices": null,
+    "default": 3,
+    "required": false,
+    "bounds": {
+     "ge": 0,
+     "le": 9
+    }
+   },
+   "scf_conv_tol": {
+    "type": "float",
+    "choices": null,
+    "default": 1e-10,
+    "required": false,
+    "bounds": {
+     "gt": 0
+    }
+   },
+   "scf_max_cycle": {
+    "type": "int",
+    "choices": null,
+    "default": 100,
+    "required": false,
+    "bounds": {
+     "ge": 1
+    }
+   },
+   "td_conv_tol": {
+    "type": "float",
+    "choices": null,
+    "default": 1e-08,
+    "required": false,
+    "bounds": {
+     "gt": 0
+    }
+   },
+   "overlap_norm_kept": {
+    "type": "float",
+    "choices": null,
+    "default": 0.9999,
+    "required": false,
+    "bounds": {
+     "gt": 0.9,
+     "le": 1.0
+    }
+   },
+   "soc_operator": {
+    "type": "choice",
+    "choices": [
+     "somf",
+     "effective_charge"
+    ],
+    "default": "somf",
+    "required": false,
+    "bounds": {}
+   }
+  },
+  "electronic.casscf": {
+   "ncas": {
+    "type": "int",
+    "choices": null,
+    "default": null,
+    "required": true,
+    "bounds": {
+     "ge": 1
+    }
+   },
+   "nelecas": {
+    "type": "int",
+    "choices": null,
+    "default": null,
+    "required": true,
+    "bounds": {
+     "ge": 1
+    }
+   },
+   "conv_tol": {
+    "type": "float",
+    "choices": null,
+    "default": 1e-10,
+    "required": false,
+    "bounds": {
+     "gt": 0
+    }
+   },
+   "conv_tol_grad": {
+    "type": "float",
+    "choices": null,
+    "default": 1e-06,
+    "required": false,
+    "bounds": {
+     "gt": 0
+    }
+   }
+  },
+  "optimize": {
+   "enabled": {
+    "type": "bool",
+    "choices": null,
+    "default": true,
+    "required": false,
+    "bounds": {}
+   },
+   "max_steps": {
+    "type": "int",
+    "choices": null,
+    "default": 100,
+    "required": false,
+    "bounds": {
+     "ge": 1
+    }
+   },
+   "convergence": {
+    "type": "choice",
+    "choices": [
+     "GAU",
+     "GAU_LOOSE",
+     "GAU_TIGHT",
+     "GAU_VERYTIGHT",
+     "NWCHEM_LOOSE",
+     "TURBOMOLE",
+     "INTERFRAG_TIGHT"
+    ],
+    "default": "GAU",
+    "required": false,
+    "bounds": {}
+   }
+  },
+  "frequencies": {
+   "method": {
+    "type": "choice",
+    "choices": [
+     "auto",
+     "analytic",
+     "finite_difference"
+    ],
+    "default": "auto",
+    "required": false,
+    "bounds": {}
+   },
+   "fd_step_bohr": {
+    "type": "float",
+    "choices": null,
+    "default": 0.005,
+    "required": false,
+    "bounds": {
+     "gt": 0,
+     "le": 0.1
+    }
+   },
+   "imaginary_cutoff_cm1": {
+    "type": "float",
+    "choices": null,
+    "default": 20.0,
+    "required": false,
+    "bounds": {
+     "ge": 0
+    }
+   }
+  },
+  "sampling": {
+   "n_samples": {
+    "type": "int",
+    "choices": null,
+    "default": 200,
+    "required": false,
+    "bounds": {
+     "ge": 1
+    }
+   },
+   "temperature_K": {
+    "type": "float",
+    "choices": null,
+    "default": 0.0,
+    "required": false,
+    "bounds": {
+     "ge": 0
+    }
+   },
+   "low_frequency_cutoff_cm1": {
+    "type": "float",
+    "choices": null,
+    "default": 10.0,
+    "required": false,
+    "bounds": {
+     "gt": 0
+    }
+   }
+  },
+  "excitations": {
+   "include_reference": {
+    "type": "bool",
+    "choices": null,
+    "default": true,
+    "required": false,
+    "bounds": {}
+   },
+   "samples_per_task": {
+    "type": "int",
+    "choices": null,
+    "default": 1,
+    "required": false,
+    "bounds": {
+     "ge": 1
+    }
+   },
+   "max_failed_fraction": {
+    "type": "float",
+    "choices": null,
+    "default": 0.05,
+    "required": false,
+    "bounds": {
+     "ge": 0,
+     "lt": 1
+    }
+   },
+   "broadening_fwhm_eV": {
+    "type": "float",
+    "choices": null,
+    "default": 0.1,
+    "required": false,
+    "bounds": {
+     "gt": 0
+    }
+   },
+   "spectrum_step_eV": {
+    "type": "float",
+    "choices": null,
+    "default": 0.01,
+    "required": false,
+    "bounds": {
+     "gt": 0
+    }
+   }
+  },
+  "selection": {
+   "mode": {
+    "type": "choice",
+    "choices": [
+     "bright",
+     "fixed"
+    ],
+    "default": "bright",
+    "required": false,
+    "bounds": {}
+   },
+   "weighting": {
+    "type": "choice",
+    "choices": [
+     "f_over_dE2",
+     "f"
+    ],
+    "default": "f_over_dE2",
+    "required": false,
+    "bounds": {}
+   },
+   "states": {
+    "type": "list[str]",
+    "choices": null,
+    "default": null,
+    "required": false,
+    "bounds": {}
+   },
+   "energy_window_eV": {
+    "type": "tuple[float, float]",
+    "choices": null,
+    "default": null,
+    "required": false,
+    "bounds": {}
+   },
+   "n_trajectories": {
+    "type": "int",
+    "choices": null,
+    "default": 100,
+    "required": false,
+    "bounds": {
+     "ge": 1
+    }
+   },
+   "allow_fewer": {
+    "type": "bool",
+    "choices": null,
+    "default": false,
+    "required": false,
+    "bounds": {}
+   }
+  },
+  "dynamics": {
+   "tmax_fs": {
+    "type": "float",
+    "choices": null,
+    "default": null,
+    "required": true,
+    "bounds": {
+     "gt": 0
+    }
+   },
+   "dt_fs": {
+    "type": "float",
+    "choices": null,
+    "default": 0.5,
+    "required": false,
+    "bounds": {
+     "gt": 0
+    }
+   },
+   "nsubsteps": {
+    "type": "int",
+    "choices": null,
+    "default": 25,
+    "required": false,
+    "bounds": {
+     "ge": 1
+    }
+   },
+   "coupling": {
+    "type": "choice",
+    "choices": [
+     "overlap",
+     "nacdr"
+    ],
+    "default": "overlap",
+    "required": false,
+    "bounds": {}
+   },
+   "hopping": {
+    "type": "choice",
+    "choices": [
+     "sharc",
+     "fssh",
+     "none"
+    ],
+    "default": "sharc",
+    "required": false,
+    "bounds": {}
+   },
+   "ekin_correction": {
+    "type": "choice",
+    "choices": [
+     "parallel_vel",
+     "parallel_nac"
+    ],
+    "default": "parallel_vel",
+    "required": false,
+    "bounds": {}
+   },
+   "frustrated": {
+    "type": "choice",
+    "choices": [
+     "keep",
+     "reflect"
+    ],
+    "default": "keep",
+    "required": false,
+    "bounds": {}
+   },
+   "decoherence": {
+    "type": "choice",
+    "choices": [
+     "edc",
+     "none"
+    ],
+    "default": "edc",
+    "required": false,
+    "bounds": {}
+   },
+   "decoherence_param_Eh": {
+    "type": "float",
+    "choices": null,
+    "default": 0.1,
+    "required": false,
+    "bounds": {
+     "gt": 0
+    }
+   },
+   "edc_convention": {
+    "type": "choice",
+    "choices": [
+     "sharc",
+     "granucci_persico"
+    ],
+    "default": "sharc",
+    "required": false,
+    "bounds": {}
+   },
+   "substep_interpolation": {
+    "type": "choice",
+    "choices": [
+     "midpoint",
+     "endpoint"
+    ],
+    "default": "midpoint",
+    "required": false,
+    "bounds": {}
+   },
+   "hop_energy": {
+    "type": "choice",
+    "choices": [
+     "current",
+     "previous"
+    ],
+    "default": "current",
+    "required": false,
+    "bounds": {}
+   },
+   "gradient_transformation": {
+    "type": "choice",
+    "choices": [
+     "ngt",
+     "none"
+    ],
+    "default": "ngt",
+    "required": false,
+    "bounds": {}
+   },
+   "eselect_eV": {
+    "type": "float",
+    "choices": null,
+    "default": null,
+    "required": false,
+    "bounds": {
+     "gt": 0
+    }
+   },
+   "energy_drift_limit_eV": {
+    "type": "float",
+    "choices": null,
+    "default": 0.5,
+    "required": false,
+    "bounds": {
+     "gt": 0
+    }
+   },
+   "energy_jump_limit_eV": {
+    "type": "float",
+    "choices": null,
+    "default": 0.1,
+    "required": false,
+    "bounds": {
+     "gt": 0
+    }
+   },
+   "stop_after_s0_fs": {
+    "type": "float",
+    "choices": null,
+    "default": null,
+    "required": false,
+    "bounds": {
+     "gt": 0
+    }
+   },
+   "overlap_threshold": {
+    "type": "float",
+    "choices": null,
+    "default": 0.5,
+    "required": false,
+    "bounds": {
+     "gt": 0,
+     "lt": 1
+    }
+   },
+   "max_step_halvings": {
+    "type": "int",
+    "choices": null,
+    "default": 3,
+    "required": false,
+    "bounds": {
+     "ge": 0,
+     "le": 6
+    }
+   },
+   "output_every": {
+    "type": "int",
+    "choices": null,
+    "default": 1,
+    "required": false,
+    "bounds": {
+     "ge": 1
+    }
+   },
+   "max_failed_fraction": {
+    "type": "float",
+    "choices": null,
+    "default": 0.1,
+    "required": false,
+    "bounds": {
+     "ge": 0,
+     "lt": 1
+    }
+   }
+  },
+  "analysis": {
+   "enabled": {
+    "type": "bool",
+    "choices": null,
+    "default": true,
+    "required": false,
+    "bounds": {}
+   },
+   "fit_states": {
+    "type": "list[str]",
+    "choices": null,
+    "default": null,
+    "required": false,
+    "bounds": {}
+   },
+   "fit_population": {
+    "type": "choice",
+    "choices": [
+     "classical",
+     "quantum"
+    ],
+    "default": "classical",
+    "required": false,
+    "bounds": {}
+   },
+   "estimator": {
+    "type": "choice",
+    "choices": [
+     "censored",
+     "complete"
+    ],
+    "default": "censored",
+    "required": false,
+    "bounds": {}
+   },
+   "n_bootstrap": {
+    "type": "int",
+    "choices": null,
+    "default": 1000,
+    "required": false,
+    "bounds": {
+     "ge": 100
+    }
+   },
+   "energy_jump_eV": {
+    "type": "float",
+    "choices": null,
+    "default": 0.1,
+    "required": false,
+    "bounds": {
+     "gt": 0
+    }
+   },
+   "exclude_energy_jumps": {
+    "type": "bool",
+    "choices": null,
+    "default": false,
+    "required": false,
+    "bounds": {}
+   },
+   "warn_excluded_fraction": {
+    "type": "float",
+    "choices": null,
+    "default": 0.2,
+    "required": false,
+    "bounds": {
+     "ge": 0,
+     "le": 1
+    }
+   }
+  }
+ }
+}
