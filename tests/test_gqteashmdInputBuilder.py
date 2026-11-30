@@ -469,3 +469,13 @@ def test_the_help_text_names_the_buttons_and_the_rules():
     for phrase in ("GQTEASHMD INPUT BUILDER", "Load geometry", "Open input", "Preview", "Save",
                    "Validate with gqteashmd", "~/gqteashmd-runs", "gqteashmd validate"):
         assert phrase in text, phrase
+
+
+def test_the_help_text_explains_the_dynamics_switch_and_the_wsl_fields():
+    from help import HelpGqteaWin
+    text = " ".join(HelpGqteaWin.help_gqteashmd_input.split())
+    for phrase in ("Include the [dynamics] table", "no [dynamics] table is written",
+                   "WSL distribution", "gqteashmd command", "gqteashmd-0.2.0",
+                   "the checks catch the rest", "total_cores and total_memory_mb"):
+        assert phrase in text, phrase
+    assert "offers only the combinations" not in text
