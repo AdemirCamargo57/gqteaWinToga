@@ -44,7 +44,8 @@ class GqteaMDInputBuilder:
         "temperature control and requires temperature_K.\n"
         "- [force_provider]: harmonic, classical, uff, xtb, or gaussian.\n"
         "- [output]: trajectory and log settings; wrap_trajectory true keeps atoms inside the cell, "
-        "false writes unwrapped coordinates. GEOMETRY is written automatically.\n"
+        "false writes unwrapped coordinates. GEOMETRY is written automatically. Optional "
+        "velocity_trajectory and force_trajectory write velocity and force frames every log_interval steps.\n"
         "- [restart]: optional restart writing and resume behavior.\n\n"
         "Gaussian notes:\n"
         "- command is the Linux Gaussian command (g16 or g09) on PATH where gqteaMD runs, or a full Linux path "
@@ -329,6 +330,10 @@ class GqteaMDInputBuilder:
                 f"wrap_trajectory = {str(self.parse_bool(payload.get('wrap_trajectory', 'false'))).lower()}",
             ]
         )
+        for key in ("velocity_trajectory", "force_trajectory"):
+            value = (payload.get(key, "") or "").strip()
+            if value:
+                lines.append(f"{key} = {self.toml_string(value)}")
 
         if self.parse_bool(payload.get("include_restart", "true")):
             lines.extend(
@@ -510,6 +515,12 @@ class GqteaMDInputBuilderUI:
             )
         )
         self.log_interval_input = self.make_text_row(outer, "Log interval", placeholder="Write LOG every N calculation steps. Default value: 1",)
+        self.velocity_trajectory_input = self.make_text_row(
+            outer, "Velocity trajectory", "Optional, e.g. TRAJEC.vel (frames every log interval)", ""
+        )
+        self.force_trajectory_input = self.make_text_row(
+            outer, "Force trajectory", "Optional, e.g. TRAJEC.for (frames every log interval)", ""
+        )
         wrap_row = toga.Box(style=Pack(direction=ROW, margin_bottom=6))
         wrap_row.add(toga.Label("Wrap trajectory", style=Pack(width=130, margin_top=6)))
         self.wrap_trajectory_selection = toga.Selection(items=self.builder.BOOL_CHOICES, value="false", style=Pack(width=80))
@@ -909,6 +920,8 @@ class GqteaMDInputBuilderUI:
         self.trajectory_input.value = "TRAJEC.xyz"
         self.log_input.value = ""
         self.log_interval_input.value = "1"
+        self.velocity_trajectory_input.value = ""
+        self.force_trajectory_input.value = ""
         self.wrap_trajectory_selection.value = "false"
         self.include_restart_selection.value = "true"
         self.restart_path_input.value = "RESTART"
@@ -934,6 +947,8 @@ class GqteaMDInputBuilderUI:
             "trajectory": self.trajectory_input.value or "TRAJEC.xyz",
             "log": self.log_input.value or "",
             "log_interval": self.log_interval_input.value or "1",
+            "velocity_trajectory": self.velocity_trajectory_input.value or "",
+            "force_trajectory": self.force_trajectory_input.value or "",
             "wrap_trajectory": self.wrap_trajectory_selection.value or "false",
             "include_restart": self.include_restart_selection.value or "false",
             "restart_path": self.restart_path_input.value or "RESTART",
