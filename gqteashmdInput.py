@@ -465,7 +465,8 @@ def directory_problems(text: str) -> Tuple[List[str], List[str]]:
     if re.match(r"^/mnt/[A-Za-z](/|$)", t):
         return [f"project.directory = '{t}' is on a Windows drive (/mnt/<letter>), which "
                 "gqteashmd refuses: use a Linux disk, such as ~/gqteashmd-runs/<name>"], []
-    if any(part.lower().startswith("onedrive") for part in t.split("/")):
+    if any(part.lower() == "onedrive" or part.lower().startswith("onedrive - ")
+           for part in t.split("/")):
         return [f"project.directory = '{t}' is under OneDrive, which gqteashmd refuses: use a "
                 "Linux disk, such as ~/gqteashmd-runs/<name>"], []
     if not (t.startswith("/") or t.startswith("~")):

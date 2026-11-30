@@ -212,6 +212,11 @@ class TestGeometryAndDirectory:
     def test_directories_gqteashmd_refuses(self, text, fragment):
         one_error(gi.changed(shape("w", WATER_CIS), {"project.directory": text}), fragment)
 
+    def test_only_gqteashmds_onedrive_names_are_refused(self):
+        assert gi.directory_problems("~/onedrive_backup/run") == ([], [])
+        assert "is under OneDrive" in gi.directory_problems("/home/me/OneDrive/runs")[0][0]
+        assert "is under OneDrive" in gi.directory_problems("~/OneDrive - Personal/runs")[0][0]
+
     def test_linux_directories_pass_and_a_relative_one_warns(self):
         for text in ("~/gqteashmd-runs/water", "/home/me/runs", "/mnt/data/runs"):
             assert gi.directory_problems(text) == ([], [])
