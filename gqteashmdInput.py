@@ -958,9 +958,20 @@ def list_distributions(run: Callable = subprocess.run) -> List[str]:
 
 
 def validate_command(exe: str, distro: str, command: str, toml_path) -> List[str]:
-    target = shlex.quote(linux_path(toml_path))
+    """wsl.exe runs bash directly (--exec, no shell between): the user's command text is the
+    script and the Linux path its own argument "$1", so a $, backtick or quote in a folder name
+    reaches gqteashmd unchanged."""
     chosen = [] if distro in ("", DEFAULT_DISTRIBUTION) else ["-d", distro]
-    return [exe, *chosen, "--", "bash", "-lc", f"{command} validate {target}"]
+    return [exe, *chosen, "--exec", "bash", "-lc", f'{command} validate "$1"', "_",
+            linux_path(toml_path)]
+
+
+def environment_hint(command: str) -> str:
+    """The hint for a conda environment that `conda activate` did not find."""
+    match = re.search(r"conda\s+activate\s+(\S+)", command or "")
+    name = f"The conda environment '{match.group(1)}'" if match else "The conda environment"
+    return (f"{name} was not found: check the 'gqteashmd command' field (`conda env list` in WSL "
+            "lists the environments; for example: conda activate <environment> && gqteashmd).")
 
 
 @dataclass
@@ -989,6 +1000,8 @@ def run_validate(distro: str, command: str, toml_path, run: Callable = subproces
     output = (done.stdout or b"").decode("utf-8", errors="replace") + (done.stderr or b"").decode(
         "utf-8", errors="replace")
     text = output.strip() or f"(no output; exit code {done.returncode})"
-    if done.returncode == 127 or "command not found" in output:
+    if "EnvironmentNameNotFound" in output or "Could not find conda environment" in output:
+        text += "\n\n" + environment_hint(command)
+    elif done.returncode == 127 or "command not found" in output:
         text += "\n\n" + COMMAND_HINT
     return ValidateResult(done.returncode == 0 and "is valid" in output, done.returncode, text)

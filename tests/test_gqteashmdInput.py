@@ -458,10 +458,18 @@ class TestWsl:
     def test_the_command_line(self):
         args = gi.validate_command("wsl.exe", "OracleLinux_9_5", gi.DEFAULT_COMMAND,
                                    r"C:\runs\my water\w.toml")
-        assert args[:5] == ["wsl.exe", "-d", "OracleLinux_9_5", "--", "bash"]
-        assert args[5:] == ["-lc", "conda activate gqteashmd-0.2.0 && gqteashmd validate "
-                                   "'/mnt/c/runs/my water/w.toml'"]
-        assert gi.validate_command("wsl.exe", "", "gqteashmd", r"C:\w.toml")[1] == "--"
+        assert args == ["wsl.exe", "-d", "OracleLinux_9_5", "--exec", "bash", "-lc",
+                        'conda activate gqteashmd-0.2.0 && gqteashmd validate "$1"', "_",
+                        "/mnt/c/runs/my water/w.toml"]
+        assert gi.validate_command("wsl.exe", "", "gqteashmd", r"C:\w.toml") == [
+            "wsl.exe", "--exec", "bash", "-lc", 'gqteashmd validate "$1"', "_", "/mnt/c/w.toml"]
+
+    def test_the_path_is_its_own_argument(self):
+        """A $, backtick or quote in a folder name reaches bash as data, not as script text."""
+        args = gi.validate_command("wsl.exe", gi.DEFAULT_DISTRIBUTION, "gqteashmd",
+                                   "C:\\a$HOME`x`'q\\w.toml")
+        assert args[-1] == "/mnt/c/a$HOME`x`'q/w.toml"
+        assert "$HOME" not in args[-3] and args[-2] == "_"
 
     def fake_run(self, code, stdout=b"", stderr=b""):
         calls = []
@@ -487,6 +495,18 @@ class TestWsl:
         run, _ = self.fake_run(127, stderr=b"bash: gqteashmd: command not found\n")
         result = gi.run_validate("Oracle", "gqteashmd", r"C:\w.toml", run=run, exe="wsl.exe")
         assert "check the 'gqteashmd command' field" in result.text
+
+    @pytest.mark.parametrize("stderr", [
+        b"\nEnvironmentNameNotFound: Could not find conda environment: gqteashmd-0.2.0\n"
+        b"You can list all discoverable environments with `conda info --envs`.\n",
+        b"Could not find conda environment: gqteashmd-0.2.0\n",
+    ])
+    def test_a_missing_conda_environment_adds_a_hint_naming_it(self, stderr):
+        run, _ = self.fake_run(1, stderr=stderr)
+        result = gi.run_validate("Oracle", gi.DEFAULT_COMMAND, r"C:\w.toml", run=run, exe="wsl.exe")
+        assert not result.ok
+        assert "The conda environment 'gqteashmd-0.2.0' was not found" in result.text
+        assert "'gqteashmd command' field" in result.text
 
     def test_timeout_and_no_wsl(self, monkeypatch):
         def run(args, **kwargs):
