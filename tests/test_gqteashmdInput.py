@@ -412,3 +412,70 @@ class TestFiles:
         log = SRC / "tests" / "data" / "gaussian_output" / "h2o_opt.log"
         molecule, charge, multiplicity, _ = gi.load_molecule(log)
         assert molecule.formula.count("H") and len(molecule.atoms) == 3 and charge == 0
+
+
+from types import SimpleNamespace
+
+
+class TestWsl:
+    @pytest.mark.parametrize("path, expected", [
+        (r"C:\runs\water\water.toml", "/mnt/c/runs/water/water.toml"),
+        (r"\\wsl.localhost\OracleLinux_9_5\home\me\w.toml", "/home/me/w.toml"),
+        (r"\\wsl$\Ubuntu\tmp\w.toml", "/tmp/w.toml"),
+    ])
+    def test_linux_path(self, path, expected):
+        assert gi.linux_path(path) == expected
+
+    def test_a_network_share_is_refused(self):
+        with pytest.raises(ValueError, match="WSL cannot reach it"):
+            gi.linux_path(r"\\server\share\w.toml")
+
+    def test_distributions_from_utf16(self):
+        raw = "OracleLinux_9_5\r\nUbuntu\r\n".encode("utf-16-le")
+        assert gi.parse_distributions(raw) == ["OracleLinux_9_5", "Ubuntu"]
+        assert gi.parse_distributions(b"Debian\n") == ["Debian"]
+
+    def test_the_command_line(self):
+        args = gi.validate_command("wsl.exe", "OracleLinux_9_5", gi.DEFAULT_COMMAND,
+                                   r"C:\runs\my water\w.toml")
+        assert args[:5] == ["wsl.exe", "-d", "OracleLinux_9_5", "--", "bash"]
+        assert args[5:] == ["-lc", "conda activate gqteashmd-0.2.0 && gqteashmd validate "
+                                   "'/mnt/c/runs/my water/w.toml'"]
+        assert gi.validate_command("wsl.exe", "", "gqteashmd", r"C:\w.toml")[1] == "--"
+
+    def fake_run(self, code, stdout=b"", stderr=b""):
+        calls = []
+
+        def run(args, **kwargs):
+            calls.append((args, kwargs))
+            return SimpleNamespace(returncode=code, stdout=stdout, stderr=stderr)
+        return run, calls
+
+    def test_valid(self):
+        run, calls = self.fake_run(0, b"Input file /mnt/c/w.toml is valid.\n  project directory: x\n")
+        result = gi.run_validate("Oracle", "gqteashmd", r"C:\w.toml", run=run, exe="wsl.exe")
+        assert result.ok and result.exit_code == 0 and "is valid" in result.text
+        assert calls[0][1]["timeout"] == gi.VALIDATE_TIMEOUT_S
+
+    def test_invalid(self):
+        run, _ = self.fake_run(2, stderr=b"gqteashmd: error: Invalid input file /mnt/c/w.toml:\n"
+                                         b"  - dynamics: Value error, ...\n")
+        result = gi.run_validate("Oracle", "gqteashmd", r"C:\w.toml", run=run, exe="wsl.exe")
+        assert not result.ok and result.exit_code == 2 and "Invalid input file" in result.text
+
+    def test_command_not_found_adds_a_hint(self):
+        run, _ = self.fake_run(127, stderr=b"bash: gqteashmd: command not found\n")
+        result = gi.run_validate("Oracle", "gqteashmd", r"C:\w.toml", run=run, exe="wsl.exe")
+        assert "check the 'gqteashmd command' field" in result.text
+
+    def test_timeout_and_no_wsl(self, monkeypatch):
+        def run(args, **kwargs):
+            raise subprocess.TimeoutExpired(args, 60)
+        result = gi.run_validate("Oracle", "gqteashmd", r"C:\w.toml", run=run, exe="wsl.exe")
+        assert not result.ok and "did not finish in 60 s" in result.text
+        monkeypatch.setattr(gi.shutil, "which", lambda name: None)
+        assert "wsl.exe was not found" in gi.run_validate("", "gqteashmd", r"C:\w.toml").text
+
+    def test_next_steps(self):
+        text = gi.next_steps(r"C:\runs\w.toml")
+        assert "cd /mnt/c/runs" in text and "gqteashmd validate w.toml" in text

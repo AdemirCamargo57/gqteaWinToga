@@ -874,3 +874,95 @@ def read_toml_file(path) -> Reopened:
     except ValueError as exc:
         reopened.problems.append(f"the geometry file {reopened.geometry} could not be read: {exc}")
     return reopened
+
+
+# ----------------------------------------------------------------------
+# The optional check with the real gqteashmd through WSL (spec section 4)
+# ----------------------------------------------------------------------
+DEFAULT_COMMAND = "conda activate gqteashmd-0.2.0 && gqteashmd"
+DEFAULT_DISTRIBUTION = "(default distribution)"
+VALIDATE_TIMEOUT_S = 60
+COMMAND_HINT = ("The gqteashmd command was not found: check the 'gqteashmd command' field (for "
+                "example: conda activate <environment> && gqteashmd).")
+
+
+def linux_path(path) -> str:
+    r"""The path as WSL sees it: 'C:\x\y' -> '/mnt/c/x/y', '\\wsl.localhost\Distro\home\y' -> '/home/y'."""
+    p = PureWindowsPath(str(path))
+    if re.fullmatch(r"[A-Za-z]:", p.drive):
+        return "/mnt/" + p.drive[0].lower() + "/" + "/".join(p.parts[1:])
+    if re.match(r"^\\\\(wsl\.localhost|wsl\$)\\[^\\]+$", p.drive, re.IGNORECASE):
+        return "/" + "/".join(p.parts[1:])
+    raise ValueError(f"{path} is not on a Windows drive or in a WSL distribution; WSL cannot reach it")
+
+
+def next_steps(toml_path) -> str:
+    toml_path = Path(toml_path)
+    try:
+        folder = linux_path(toml_path.parent)
+    except ValueError:
+        folder = str(toml_path.parent)
+    return ("Next, in WSL (or Linux, after copying the folder):\n"
+            f"  cd {shlex.quote(folder)}\n"
+            f"  gqteashmd validate {toml_path.name}\n"
+            f"  gqteashmd run {toml_path.name}")
+
+
+def wsl_executable() -> Optional[str]:
+    return shutil.which("wsl")
+
+
+def parse_distributions(raw: bytes) -> List[str]:
+    """`wsl -l -q` output (UTF-16 on Windows) as distribution names."""
+    text = raw.decode("utf-16-le", errors="ignore") if raw[1:2] == b"\x00" else raw.decode(
+        "utf-8", errors="ignore")
+    names = [line.strip().strip("\x00").strip() for line in text.splitlines()]
+    return [name for name in names if name]
+
+
+def list_distributions(run: Callable = subprocess.run) -> List[str]:
+    exe = wsl_executable()
+    if not exe:
+        return []
+    try:
+        done = run([exe, "-l", "-q"], capture_output=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return parse_distributions(done.stdout) if done.returncode == 0 else []
+
+
+def validate_command(exe: str, distro: str, command: str, toml_path) -> List[str]:
+    target = shlex.quote(linux_path(toml_path))
+    chosen = [] if distro in ("", DEFAULT_DISTRIBUTION) else ["-d", distro]
+    return [exe, *chosen, "--", "bash", "-lc", f"{command} validate {target}"]
+
+
+@dataclass
+class ValidateResult:
+    ok: bool
+    exit_code: Optional[int]
+    text: str
+
+
+def run_validate(distro: str, command: str, toml_path, run: Callable = subprocess.run,
+                 exe: Optional[str] = None) -> ValidateResult:
+    """`gqteashmd validate` on a saved file in WSL; its output unchanged, plus a hint when the
+    command itself was not found."""
+    exe = exe or wsl_executable()
+    if not exe:
+        return ValidateResult(False, None, "wsl.exe was not found: the gqteashmd check needs WSL "
+                                           "with gqteashmd installed.")
+    try:
+        args = validate_command(exe, distro, command, toml_path)
+        done = run(args, capture_output=True, timeout=VALIDATE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return ValidateResult(False, None, f"gqteashmd validate did not finish in "
+                                           f"{VALIDATE_TIMEOUT_S} s.")
+    except (OSError, ValueError) as exc:
+        return ValidateResult(False, None, f"gqteashmd validate could not be started: {exc}")
+    output = (done.stdout or b"").decode("utf-8", errors="replace") + (done.stderr or b"").decode(
+        "utf-8", errors="replace")
+    text = output.strip() or f"(no output; exit code {done.returncode})"
+    if done.returncode == 127 or "command not found" in output:
+        text += "\n\n" + COMMAND_HINT
+    return ValidateResult(done.returncode == 0 and "is valid" in output, done.returncode, text)
