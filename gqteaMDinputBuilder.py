@@ -1135,6 +1135,7 @@ class GqteaMDInputBuilderUI:
             self.force_options_container.add(lj_label)
             self.classical_lj_text = toga.MultilineTextInput(style=Pack(height=200, margin_bottom=8))
             self.classical_lj_text.placeholder = (
+                "# Values below are in kcal/mol: set the Energy unit to kcal/mol.\n"
                 "[force_provider.lennard_jones.OW]\n"
                 "epsilon = 0.1521\n"
                 "sigma_angstrom = 3.1507\n"
