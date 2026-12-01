@@ -13,7 +13,7 @@ class GqteaMDInputBuilder:
     """Backend logic for building gqteaMD TOML input files."""
 
     FORCE_PROVIDER_CHOICES = ["harmonic", "uff", "xtb", "gaussian", "classical"]
-    THERMOSTAT_CHOICES = ["none", "bussi", "nose-hoover"]
+    THERMOSTAT_CHOICES = ["none", "bussi", "nose-hoover", "langevin"]
     BOOL_CHOICES = ["false", "true"]
     UFF_ELECTROSTATICS_CHOICES = ["auto", "true", "false"]
     UFF_EXCLUSION_CHOICES = ["exclude_12_13", "exclude_12", "none"]
@@ -42,8 +42,9 @@ class GqteaMDInputBuilder:
         "- [cell]: orthorhombic a, b, c box lengths in angstrom.\n"
         "- [dynamics]: velocity Verlet timestep_fs and steps; optional temperature_K, seed, "
         "and remove_com_motion generate Maxwell-Boltzmann initial velocities.\n"
-        "- [dynamics] thermostat = \"bussi\" (stochastic CSVR) or \"nose-hoover\" (deterministic chain, "
-        "thermostat_chain_length thermostats, default 3) with thermostat_tau_fs enables NVT temperature "
+        "- [dynamics] thermostat = \"bussi\" (stochastic CSVR), \"nose-hoover\" (deterministic chain, "
+        "thermostat_chain_length thermostats, default 3) or \"langevin\" (friction and noise on every atom; "
+        "thermostat_tau_fs is the friction time 1/gamma) with thermostat_tau_fs enables NVT temperature "
         "control and requires temperature_K. The log then gains a conserved_eV column (K + V + the "
         "thermostat's energy), the quantity to check instead of total_eV.\n"
         "- [constraints] h_bonds = true keeps every bond to hydrogen at its length in the input geometry "
@@ -498,7 +499,8 @@ class GqteaMDInputBuilderUI:
         outer.add(thermostat_row)
         outer.add(
             toga.Label(
-                "bussi (stochastic) or nose-hoover (deterministic chain; chain = its length) enables NVT "
+                "bussi (stochastic), nose-hoover (deterministic chain; chain = its length) or langevin "
+                "(friction and noise on every atom; tau = 1/gamma) enables NVT "
                 "sampling and requires a Temperature K value.",
                 style=Pack(margin_bottom=6),
             )
