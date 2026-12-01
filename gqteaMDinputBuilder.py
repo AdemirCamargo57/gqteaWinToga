@@ -53,7 +53,8 @@ class GqteaMDInputBuilder:
         "freedom less per constrained bond.\n"
         "- [force_provider]: harmonic, classical, uff, xtb, or gaussian.\n"
         "- UFF coulomb = \"dsf\" (damped shifted force, needs cutoff_angstrom) for periodic polar liquids; dsf_alpha_per_angstrom default 0.2.\n"
-        "- [output]: trajectory and log settings; wrap_trajectory true keeps atoms inside the cell, "
+        "- tail_correction = true (classical, uff; needs a cutoff) adds the LJ energy and pressure beyond the cutoff.\n"
+        "- [output]: trajectory and log settings; log_pressure true logs volume, pressure (bar) and density (classical and uff); wrap_trajectory true keeps atoms inside the cell, "
         "false writes unwrapped coordinates. GEOMETRY is written automatically. Optional "
         "velocity_trajectory and force_trajectory write velocity and force frames every log_interval steps.\n"
         "- [restart]: optional restart writing and resume behavior.\n\n"
@@ -257,6 +258,12 @@ class GqteaMDInputBuilder:
                     raise ValueError("UFF DSF Coulomb requires a cutoff.")
                 alpha = self.parse_float(payload.get("uff_dsf_alpha", "0.2"), "UFF DSF alpha")
                 lines.append(f"dsf_alpha_per_angstrom = {alpha}")
+            if self.parse_bool(payload.get("uff_tail_correction", "false")):
+                if cutoff is None:
+                    raise ValueError("The UFF tail correction requires a cutoff.")
+                if (payload.get("uff_lj_cutoff_mode", "plain") or "plain") == "shift":
+                    raise ValueError("The UFF tail correction cannot be combined with the shifted LJ cutoff.")
+                lines.append("tail_correction = true")
             lines.append(f"use_neighbor_list = {str(self.parse_bool(payload.get('uff_use_neighbor_list', 'true'))).lower()}")
             lines.append(
                 f"neighbor_skin_angstrom = {self.parse_float(payload.get('uff_neighbor_skin_angstrom', '2.0'), 'UFF neighbor skin')}"
@@ -329,6 +336,8 @@ class GqteaMDInputBuilder:
                     payload.get("classical_neighbor_skin_angstrom", "2.0"), "Classical neighbor skin"
                 )
                 lines.append(f"neighbor_skin_angstrom = {skin}")
+                if self.parse_bool(payload.get("classical_tail_correction", "false")):
+                    lines.append("tail_correction = true")
             lines.append(f"exclude_bonded = {str(self.parse_bool(payload.get('classical_exclude_bonded', 'true'))).lower()}")
             atom_types = self.parse_atom_types(payload.get("classical_atom_types", ""))
             if atom_types:
@@ -356,6 +365,7 @@ class GqteaMDInputBuilder:
                 f"log = {self.toml_string(log)}",
                 f"log_interval = {self.parse_positive_int(payload['log_interval'], 'Log interval')}",
                 f"wrap_trajectory = {str(self.parse_bool(payload.get('wrap_trajectory', 'false'))).lower()}",
+                f"log_pressure = {str(self.parse_bool(payload.get('log_pressure', 'false'))).lower()}",
             ]
         )
         for key in ("velocity_trajectory", "force_trajectory"):
@@ -575,6 +585,11 @@ class GqteaMDInputBuilderUI:
         self.wrap_trajectory_selection = toga.Selection(items=self.builder.BOOL_CHOICES, value="false", style=Pack(width=80))
         wrap_row.add(self.wrap_trajectory_selection)
         outer.add(wrap_row)
+        pressure_row = toga.Box(style=Pack(direction=ROW, margin_bottom=6))
+        pressure_row.add(toga.Label("Log pressure", style=Pack(width=130, margin_top=6)))
+        self.log_pressure_selection = toga.Selection(items=self.builder.BOOL_CHOICES, value="false", style=Pack(width=80))
+        pressure_row.add(self.log_pressure_selection)
+        outer.add(pressure_row)
         outer.add(
             toga.Label(
                 "Wrap trajectory true keeps atoms inside the cell; false writes unwrapped coordinates.",
@@ -686,6 +701,9 @@ class GqteaMDInputBuilderUI:
             coulomb_row.add(self.uff_coulomb_selection)
             coulomb_row.add(self.uff_dsf_alpha_input)
             self.force_options_container.add(coulomb_row)
+            self.uff_tail_selection = self.make_selection_row(
+                self.force_options_container, "Tail correction", self.builder.BOOL_CHOICES, "false"
+            )
             neighbor_row = toga.Box(style=Pack(direction=ROW, margin_bottom=6))
             neighbor_row.add(toga.Label("Neighbor list", style=Pack(width=130, margin_top=6)))
             self.uff_use_neighbor_list_selection = toga.Selection(
@@ -862,6 +880,9 @@ class GqteaMDInputBuilderUI:
                 "Verlet-list skin in angstrom, used with a cutoff",
                 "2.0",
             )
+            self.classical_tail_selection = self.make_selection_row(
+                self.force_options_container, "Tail correction", self.builder.BOOL_CHOICES, "false"
+            )
             self.classical_exclude_bonded_selection = self.make_selection_row(
                 self.force_options_container,
                 "Exclude bonded",
@@ -991,6 +1012,7 @@ class GqteaMDInputBuilderUI:
         self.velocity_trajectory_input.value = ""
         self.force_trajectory_input.value = ""
         self.wrap_trajectory_selection.value = "false"
+        self.log_pressure_selection.value = "false"
         self.include_restart_selection.value = "true"
         self.restart_path_input.value = "RESTART"
         self.restart_interval_input.value = ""
@@ -1020,6 +1042,7 @@ class GqteaMDInputBuilderUI:
             "velocity_trajectory": self.velocity_trajectory_input.value or "",
             "force_trajectory": self.force_trajectory_input.value or "",
             "wrap_trajectory": self.wrap_trajectory_selection.value or "false",
+            "log_pressure": self.log_pressure_selection.value or "false",
             "include_restart": self.include_restart_selection.value or "false",
             "restart_path": self.restart_path_input.value or "RESTART",
             "restart_interval": self.restart_interval_input.value or "5",
@@ -1040,6 +1063,7 @@ class GqteaMDInputBuilderUI:
             payload["uff_lj_cutoff_mode"] = self.uff_lj_cutoff_mode_selection.value or "plain"
             payload["uff_coulomb"] = self.uff_coulomb_selection.value or "plain"
             payload["uff_dsf_alpha"] = self.uff_dsf_alpha_input.value or "0.2"
+            payload["uff_tail_correction"] = self.uff_tail_selection.value or "false"
             payload["uff_use_neighbor_list"] = self.uff_use_neighbor_list_selection.value or "true"
             payload["uff_neighbor_skin_angstrom"] = self.uff_neighbor_skin_input.value or "2.0"
             payload["uff_bond_orders_text"] = self.uff_bond_orders_text.value or ""
@@ -1072,6 +1096,7 @@ class GqteaMDInputBuilderUI:
         elif force_type == "classical":
             payload["classical_cutoff_angstrom"] = self.classical_cutoff_input.value or ""
             payload["classical_neighbor_skin_angstrom"] = self.classical_neighbor_skin_input.value or "2.0"
+            payload["classical_tail_correction"] = self.classical_tail_selection.value or "false"
             payload["classical_exclude_bonded"] = self.classical_exclude_bonded_selection.value or "true"
             payload["classical_atom_types"] = self.classical_atom_types_input.value or ""
             payload["classical_bonds_text"] = self.classical_bonds_text.value or ""
