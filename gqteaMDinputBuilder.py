@@ -314,6 +314,10 @@ class GqteaMDInputBuilder:
             cutoff = self.parse_float(payload.get("classical_cutoff_angstrom", ""), "Classical cutoff", required=False)
             if cutoff is not None:
                 lines.append(f"cutoff_angstrom = {cutoff}")
+                skin = self.parse_float(
+                    payload.get("classical_neighbor_skin_angstrom", "2.0"), "Classical neighbor skin"
+                )
+                lines.append(f"neighbor_skin_angstrom = {skin}")
             lines.append(f"exclude_bonded = {str(self.parse_bool(payload.get('classical_exclude_bonded', 'true'))).lower()}")
             atom_types = self.parse_atom_types(payload.get("classical_atom_types", ""))
             if atom_types:
@@ -830,6 +834,12 @@ class GqteaMDInputBuilderUI:
                 "Optional, e.g. 10.0",
                 "10.0",
             )
+            self.classical_neighbor_skin_input = self.make_text_row(
+                self.force_options_container,
+                "Neighbor skin",
+                "Verlet-list skin in angstrom, used with a cutoff",
+                "2.0",
+            )
             self.classical_exclude_bonded_selection = self.make_selection_row(
                 self.force_options_container,
                 "Exclude bonded",
@@ -1037,6 +1047,7 @@ class GqteaMDInputBuilderUI:
             payload["gaussian_reuse_guess"] = self.gaussian_reuse_guess_selection.value or "true"
         elif force_type == "classical":
             payload["classical_cutoff_angstrom"] = self.classical_cutoff_input.value or ""
+            payload["classical_neighbor_skin_angstrom"] = self.classical_neighbor_skin_input.value or "2.0"
             payload["classical_exclude_bonded"] = self.classical_exclude_bonded_selection.value or "true"
             payload["classical_atom_types"] = self.classical_atom_types_input.value or ""
             payload["classical_bonds_text"] = self.classical_bonds_text.value or ""
