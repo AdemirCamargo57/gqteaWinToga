@@ -18,6 +18,7 @@ class GqteaMDInputBuilder:
     UFF_ELECTROSTATICS_CHOICES = ["auto", "true", "false"]
     UFF_EXCLUSION_CHOICES = ["exclude_12_13", "exclude_12", "none"]
     UFF_LJ_CUTOFF_CHOICES = ["plain", "shift"]
+    UFF_COULOMB_CHOICES = ["plain", "dsf"]
     XTB_METHOD_CHOICES = ["GFN2-xTB", "GFN1-xTB", "GFN0-xTB", "GFN-FF", "Custom"]
     # gqteaMD runs only on Linux (Oracle Linux, a cluster, or WSL2): Linux command names.
     GAUSSIAN_COMMAND_CHOICES = ["g16", "g09", "Custom"]
@@ -51,6 +52,7 @@ class GqteaMDInputBuilder:
         "(RATTLE), so a 1 fs time step can replace 0.5 fs; the temperature then counts one degree of "
         "freedom less per constrained bond.\n"
         "- [force_provider]: harmonic, classical, uff, xtb, or gaussian.\n"
+        "- UFF coulomb = \"dsf\" (damped shifted force, needs cutoff_angstrom) for periodic polar liquids; dsf_alpha_per_angstrom default 0.2.\n"
         "- [output]: trajectory and log settings; wrap_trajectory true keeps atoms inside the cell, "
         "false writes unwrapped coordinates. GEOMETRY is written automatically. Optional "
         "velocity_trajectory and force_trajectory write velocity and force frames every log_interval steps.\n"
@@ -246,6 +248,15 @@ class GqteaMDInputBuilder:
                 f"electrostatic_14_scale = {self.parse_float(payload.get('uff_electrostatic_14_scale', '1.0'), 'UFF electrostatic 1-4 scale')}"
             )
             lines.append(f"lj_cutoff_mode = {self.toml_string(payload.get('uff_lj_cutoff_mode', 'plain'))}")
+            coulomb = (payload.get("uff_coulomb", "plain") or "plain").strip().lower()
+            if coulomb not in self.UFF_COULOMB_CHOICES:
+                raise ValueError(f"Unsupported UFF Coulomb method: {coulomb}")
+            lines.append(f"coulomb = {self.toml_string(coulomb)}")
+            if coulomb == "dsf":
+                if cutoff is None:
+                    raise ValueError("UFF DSF Coulomb requires a cutoff.")
+                alpha = self.parse_float(payload.get("uff_dsf_alpha", "0.2"), "UFF DSF alpha")
+                lines.append(f"dsf_alpha_per_angstrom = {alpha}")
             lines.append(f"use_neighbor_list = {str(self.parse_bool(payload.get('uff_use_neighbor_list', 'true'))).lower()}")
             lines.append(
                 f"neighbor_skin_angstrom = {self.parse_float(payload.get('uff_neighbor_skin_angstrom', '2.0'), 'UFF neighbor skin')}"
@@ -664,6 +675,17 @@ class GqteaMDInputBuilderUI:
             )
             scale_row.add(self.uff_lj_cutoff_mode_selection)
             self.force_options_container.add(scale_row)
+            coulomb_row = toga.Box(style=Pack(direction=ROW, margin_bottom=6))
+            coulomb_row.add(toga.Label("Coulomb", style=Pack(width=130, margin_top=6)))
+            self.uff_coulomb_selection = toga.Selection(
+                items=self.builder.UFF_COULOMB_CHOICES,
+                value="plain",
+                style=Pack(width=90, margin_right=8),
+            )
+            self.uff_dsf_alpha_input = toga.TextInput(value="0.2", placeholder="DSF alpha 1/A", style=Pack(width=100))
+            coulomb_row.add(self.uff_coulomb_selection)
+            coulomb_row.add(self.uff_dsf_alpha_input)
+            self.force_options_container.add(coulomb_row)
             neighbor_row = toga.Box(style=Pack(direction=ROW, margin_bottom=6))
             neighbor_row.add(toga.Label("Neighbor list", style=Pack(width=130, margin_top=6)))
             self.uff_use_neighbor_list_selection = toga.Selection(
@@ -1016,6 +1038,8 @@ class GqteaMDInputBuilderUI:
             payload["uff_lj_14_scale"] = self.uff_lj_14_scale_input.value or "1.0"
             payload["uff_electrostatic_14_scale"] = self.uff_electrostatic_14_scale_input.value or "1.0"
             payload["uff_lj_cutoff_mode"] = self.uff_lj_cutoff_mode_selection.value or "plain"
+            payload["uff_coulomb"] = self.uff_coulomb_selection.value or "plain"
+            payload["uff_dsf_alpha"] = self.uff_dsf_alpha_input.value or "0.2"
             payload["uff_use_neighbor_list"] = self.uff_use_neighbor_list_selection.value or "true"
             payload["uff_neighbor_skin_angstrom"] = self.uff_neighbor_skin_input.value or "2.0"
             payload["uff_bond_orders_text"] = self.uff_bond_orders_text.value or ""
