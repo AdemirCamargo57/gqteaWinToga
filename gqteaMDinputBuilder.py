@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, Optional
 
@@ -20,6 +22,10 @@ class GqteaMDInputBuilder:
     UFF_EXCLUSION_CHOICES = ["exclude_12_13", "exclude_12", "none"]
     UFF_LJ_CUTOFF_CHOICES = ["plain", "shift"]
     UFF_COULOMB_CHOICES = ["plain", "dsf"]
+    CLASSICAL_MODE_CHOICES = ["legacy", "force-field"]
+    CLASSICAL_ENERGY_UNIT_CHOICES = ["eV", "kcal/mol", "kJ/mol"]
+    CLASSICAL_COMBINING_CHOICES = ["lorentz-berthelot", "geometric"]
+    CLASSICAL_MISSING_DIHEDRAL_CHOICES = ["error", "zero"]
     XTB_METHOD_CHOICES = ["GFN2-xTB", "GFN1-xTB", "GFN0-xTB", "GFN-FF", "Custom"]
     # gqteaMD runs only on Linux (Oracle Linux, a cluster, or WSL2): Linux command names.
     GAUSSIAN_COMMAND_CHOICES = ["g16", "g09", "Custom"]
@@ -56,6 +62,11 @@ class GqteaMDInputBuilder:
         "- [force_provider]: harmonic, classical, uff, xtb, or gaussian.\n"
         "- UFF coulomb = \"dsf\" (damped shifted force, needs cutoff_angstrom) for periodic polar liquids; dsf_alpha_per_angstrom default 0.2.\n"
         "- tail_correction = true (classical, uff; needs a cutoff) adds the LJ energy and pressure beyond the cutoff.\n"
+        "- Classical force-field mode (Mode = force-field) takes parameters by atom type: energy_unit (eV, kcal/mol, kJ/mol), "
+        "nonbonded_exclusions with lj_14_scale and electrostatic_14_scale, type_charges with coulomb plain or dsf, "
+        "detect_bonds, combining_rule, lj_cutoff_mode = \"shift\" (needs a cutoff, no tail correction), missing_dihedrals, "
+        "and the tables lennard_jones, bond_types, angle_types, dihedral_types (periodic or opls) and improper_types. "
+        "Legacy mode keeps exclude_bonded and the old behavior.\n"
         "- [output]: trajectory and log settings; log_pressure true logs volume, pressure (bar) and density (classical and uff); wrap_trajectory true keeps atoms inside the cell, "
         "false writes unwrapped coordinates. GEOMETRY is written automatically. Optional "
         "velocity_trajectory and force_trajectory write velocity and force frames every log_interval steps.\n"
@@ -142,6 +153,34 @@ class GqteaMDInputBuilder:
     @staticmethod
     def parse_atom_types(raw: str) -> list[str]:
         return [item.strip() for item in (raw or "").replace("\n", ",").split(",") if item.strip()]
+
+    @staticmethod
+    def parse_type_charges(raw: str) -> list[tuple[str, float]]:
+        """Parse "OW=-0.834, HW=0.417" into [(TOML key, charge)]; errors name the row."""
+        entries: list[tuple[str, float]] = []
+        seen: set[str] = set()
+        for item in (raw or "").replace("\n", ",").split(","):
+            item = item.strip()
+            if not item:
+                continue
+            name, sep, number = item.partition("=")
+            name = name.strip()
+            if not sep or not name:
+                raise ValueError(f"Type charges row '{item}' must look like NAME=charge.")
+            try:
+                value = float(number.strip())
+            except ValueError as exc:
+                raise ValueError(f"Type charges row '{item}': the charge must be a number.") from exc
+            if not math.isfinite(value):
+                raise ValueError(f"Type charges row '{item}': the charge must be finite.")
+            if name in seen:
+                raise ValueError(f"Type charges row '{item}': atom type {name} is given twice.")
+            seen.add(name)
+            key = name if re.fullmatch(r"[A-Za-z0-9_-]+", name) else json.dumps(name)
+            entries.append((key, value))
+        if not entries:
+            raise ValueError("Type charges has no entries.")
+        return entries
 
     @staticmethod
     def parse_float_list(raw: str, label: str) -> list[float]:
@@ -350,28 +389,106 @@ class GqteaMDInputBuilder:
             reuse_guess = self.parse_bool(payload.get("gaussian_reuse_guess", "true"))
             lines.append(f"reuse_guess = {str(reuse_guess).lower()}")
         elif force_type == "classical":
+            mode = (payload.get("classical_mode", "legacy") or "legacy").strip().lower()
+            if mode not in self.CLASSICAL_MODE_CHOICES:
+                raise ValueError(f"Unsupported classical mode: {mode}")
+            force_field = mode == "force-field"
             cutoff = self.parse_float(payload.get("classical_cutoff_angstrom", ""), "Classical cutoff", required=False)
-            if self.parse_bool(payload.get("classical_tail_correction", "false")) and cutoff is None:
+            tail = self.parse_bool(payload.get("classical_tail_correction", "false"))
+            lj_mode = (payload.get("classical_lj_cutoff_mode", "plain") or "plain").strip().lower()
+            if lj_mode not in self.UFF_LJ_CUTOFF_CHOICES:
+                raise ValueError(f"Unsupported classical LJ cutoff mode: {lj_mode}")
+            if tail and cutoff is None:
                 raise ValueError("The classical tail correction requires a cutoff.")
+            if lj_mode == "shift":
+                if cutoff is None:
+                    raise ValueError("The classical shifted LJ cutoff requires a cutoff.")
+                if tail:
+                    raise ValueError("The classical tail correction cannot be combined with the shifted LJ cutoff.")
+            energy_unit = (payload.get("classical_energy_unit", "eV") or "eV").strip()
+            if energy_unit not in self.CLASSICAL_ENERGY_UNIT_CHOICES:
+                raise ValueError(f"Unsupported classical energy unit: {energy_unit}")
+            if energy_unit != "eV":
+                lines.append(f"energy_unit = {self.toml_string(energy_unit)}")
             if cutoff is not None:
                 lines.append(f"cutoff_angstrom = {cutoff}")
                 skin = self.parse_float(
                     payload.get("classical_neighbor_skin_angstrom", "2.0"), "Classical neighbor skin"
                 )
                 lines.append(f"neighbor_skin_angstrom = {skin}")
-                if self.parse_bool(payload.get("classical_tail_correction", "false")):
+                if tail:
                     lines.append("tail_correction = true")
-            lines.append(f"exclude_bonded = {str(self.parse_bool(payload.get('classical_exclude_bonded', 'true'))).lower()}")
+            if lj_mode == "shift":
+                lines.append('lj_cutoff_mode = "shift"')
+            if force_field:
+                exclusions = (payload.get("classical_nonbonded_exclusions", "exclude_12_13") or "exclude_12_13").strip()
+                if exclusions not in self.UFF_EXCLUSION_CHOICES:
+                    raise ValueError(f"Unsupported classical nonbonded exclusions: {exclusions}")
+                lines.append(f"nonbonded_exclusions = {self.toml_string(exclusions)}")
+                lines.append(
+                    f"lj_14_scale = {self.parse_float(payload.get('classical_lj_14_scale', '0.5'), 'Classical LJ 1-4 scale')}"
+                )
+                lines.append(
+                    "electrostatic_14_scale = "
+                    f"{self.parse_float(payload.get('classical_electrostatic_14_scale', '0.5'), 'Classical electrostatic 1-4 scale')}"
+                )
+            else:
+                lines.append(
+                    f"exclude_bonded = {str(self.parse_bool(payload.get('classical_exclude_bonded', 'true'))).lower()}"
+                )
             atom_types = self.parse_atom_types(payload.get("classical_atom_types", ""))
             if atom_types:
-                lines.append("atom_types = [" + ", ".join(self.toml_string(item) for item in atom_types) + "]")
+                if self.parse_bool(payload.get("classical_atom_types_repeat", "false")):
+                    lines.append(
+                        "atom_types = { repeat = [" + ", ".join(self.toml_string(item) for item in atom_types) + "] }"
+                    )
+                else:
+                    lines.append("atom_types = [" + ", ".join(self.toml_string(item) for item in atom_types) + "]")
+            elif self.parse_bool(payload.get("classical_atom_types_repeat", "false")):
+                raise ValueError("Atom types repeat needs the atom types pattern.")
             bonds_text = (payload.get("classical_bonds_text", "") or "").strip()
+            if self.parse_bool(payload.get("classical_detect_bonds", "false")):
+                if bonds_text:
+                    raise ValueError("Classical detect_bonds cannot be combined with a bonds list.")
+                lines.append("detect_bonds = true")
+            combining = (payload.get("classical_combining_rule", "lorentz-berthelot") or "lorentz-berthelot").strip().lower()
+            if combining not in self.CLASSICAL_COMBINING_CHOICES:
+                raise ValueError(f"Unsupported classical combining rule: {combining}")
+            if combining == "geometric":
+                lines.append('combining_rule = "geometric"')
+            charges_text = (payload.get("classical_type_charges", "") or "").strip()
+            tables_text = (payload.get("classical_lj_text", "") or "").strip()
+            coulomb = (payload.get("classical_coulomb", "plain") or "plain").strip().lower()
+            if coulomb not in self.UFF_COULOMB_CHOICES:
+                raise ValueError(f"Unsupported classical Coulomb method: {coulomb}")
+            if charges_text:
+                if not force_field:
+                    raise ValueError("Type charges need the force-field mode.")
+                entries = self.parse_type_charges(charges_text)
+                lines.append("type_charges = { " + ", ".join(f"{name} = {value}" for name, value in entries) + " }")
+                lines.append(f"coulomb = {self.toml_string(coulomb)}")
+                if coulomb == "dsf":
+                    if cutoff is None:
+                        raise ValueError("Classical DSF Coulomb requires a cutoff.")
+                    alpha = self.parse_float(payload.get("classical_dsf_alpha", "0.2"), "Classical DSF alpha")
+                    lines.append(f"dsf_alpha_per_angstrom = {alpha}")
+            elif coulomb == "dsf":
+                raise ValueError("Classical DSF Coulomb needs type charges.")
+            has_dihedrals = "dihedral_types" in tables_text
+            if not force_field and any(key in tables_text for key in ("angle_types", "dihedral_types", "improper_types")):
+                raise ValueError("angle_types, dihedral_types and improper_types need the force-field mode.")
+            missing = (payload.get("classical_missing_dihedrals", "error") or "error").strip().lower()
+            if missing not in self.CLASSICAL_MISSING_DIHEDRAL_CHOICES:
+                raise ValueError(f"Unsupported classical missing_dihedrals: {missing}")
+            if missing == "zero":
+                if not has_dihedrals:
+                    raise ValueError("Classical missing_dihedrals needs a dihedral_types table.")
+                lines.append('missing_dihedrals = "zero"')
             if bonds_text:
                 lines.append("")
                 lines.extend(bonds_text.splitlines())
-            lj_text = (payload.get("classical_lj_text", "") or "").strip()
-            if lj_text:
-                force_tail.extend(["", lj_text])
+            if tables_text:
+                force_tail.extend(["", tables_text])
 
         trajectory = (payload.get("trajectory", "") or "").strip() or "TRAJEC.xyz"
         log = (payload.get("log", "") or "").strip() or self.default_log_name(xyz_path)
@@ -920,6 +1037,12 @@ class GqteaMDInputBuilderUI:
             )
             self.on_xtb_choice_change(None)
         elif force_type == "classical":
+            self.classical_mode_selection = self.make_selection_row(
+                self.force_options_container, "Mode", self.builder.CLASSICAL_MODE_CHOICES, "legacy"
+            )
+            self.classical_energy_unit_selection = self.make_selection_row(
+                self.force_options_container, "Energy unit", self.builder.CLASSICAL_ENERGY_UNIT_CHOICES, "eV"
+            )
             self.classical_cutoff_input = self.make_text_row(
                 self.force_options_container,
                 "Cutoff",
@@ -935,17 +1058,68 @@ class GqteaMDInputBuilderUI:
             self.classical_tail_selection = self.make_selection_row(
                 self.force_options_container, "Tail correction", self.builder.BOOL_CHOICES, "false"
             )
+            self.classical_lj_cutoff_mode_selection = self.make_selection_row(
+                self.force_options_container, "LJ cutoff mode", self.builder.UFF_LJ_CUTOFF_CHOICES, "plain"
+            )
             self.classical_exclude_bonded_selection = self.make_selection_row(
                 self.force_options_container,
                 "Exclude bonded",
                 self.builder.BOOL_CHOICES,
                 "true",
             )
+            self.classical_nonbonded_exclusions_selection = self.make_selection_row(
+                self.force_options_container, "Exclusions", self.builder.UFF_EXCLUSION_CHOICES, "exclude_12_13"
+            )
+            scale_row = toga.Box(style=Pack(direction=ROW, margin_bottom=6))
+            scale_row.add(toga.Label("1-4 scales", style=Pack(width=130, margin_top=6)))
+            self.classical_lj_14_scale_input = toga.TextInput(
+                value="0.5", placeholder="LJ", style=Pack(width=90, margin_right=8)
+            )
+            scale_row.add(self.classical_lj_14_scale_input)
+            self.classical_electrostatic_14_scale_input = toga.TextInput(
+                value="0.5", placeholder="Coulomb", style=Pack(width=90)
+            )
+            scale_row.add(self.classical_electrostatic_14_scale_input)
+            self.force_options_container.add(scale_row)
             self.classical_atom_types_input = self.make_text_row(
                 self.force_options_container,
                 "Atom types",
                 "Optional comma-separated atom types",
                 "",
+            )
+            self.classical_atom_types_repeat_selection = self.make_selection_row(
+                self.force_options_container, "Atom types repeat", self.builder.BOOL_CHOICES, "false"
+            )
+            self.classical_detect_bonds_selection = self.make_selection_row(
+                self.force_options_container, "Detect bonds", self.builder.BOOL_CHOICES, "false"
+            )
+            self.classical_combining_rule_selection = self.make_selection_row(
+                self.force_options_container, "Combining rule", self.builder.CLASSICAL_COMBINING_CHOICES, "lorentz-berthelot"
+            )
+            self.classical_type_charges_input = self.make_text_row(
+                self.force_options_container,
+                "Type charges",
+                "Force-field mode, e.g. OW=-0.834, HW=0.417",
+                "",
+            )
+            coulomb_row = toga.Box(style=Pack(direction=ROW, margin_bottom=6))
+            coulomb_row.add(toga.Label("Coulomb", style=Pack(width=130, margin_top=6)))
+            self.classical_coulomb_selection = toga.Selection(
+                items=self.builder.UFF_COULOMB_CHOICES,
+                value="plain",
+                style=Pack(width=120, margin_right=8),
+            )
+            coulomb_row.add(self.classical_coulomb_selection)
+            self.classical_dsf_alpha_input = toga.TextInput(
+                value="0.2", placeholder="DSF alpha (1/A)", style=Pack(width=120)
+            )
+            coulomb_row.add(self.classical_dsf_alpha_input)
+            self.force_options_container.add(coulomb_row)
+            self.classical_missing_dihedrals_selection = self.make_selection_row(
+                self.force_options_container,
+                "Missing dihedrals",
+                self.builder.CLASSICAL_MISSING_DIHEDRAL_CHOICES,
+                "error",
             )
             bonds_label = toga.Label("Bonds TOML lines", style=Pack(margin_bottom=4))
             self.force_options_container.add(bonds_label)
@@ -957,13 +1131,24 @@ class GqteaMDInputBuilderUI:
                 "]"
             )
             self.force_options_container.add(self.classical_bonds_text)
-            lj_label = toga.Label("Lennard-Jones tables", style=Pack(margin_bottom=4))
+            lj_label = toga.Label("Force-field tables (TOML)", style=Pack(margin_bottom=4))
             self.force_options_container.add(lj_label)
-            self.classical_lj_text = toga.MultilineTextInput(style=Pack(height=120, margin_bottom=8))
+            self.classical_lj_text = toga.MultilineTextInput(style=Pack(height=200, margin_bottom=8))
             self.classical_lj_text.placeholder = (
-                "[force_provider.lennard_jones.O]\n"
-                "epsilon_ev = 0.0067\n"
-                "sigma_angstrom = 3.1507"
+                "[force_provider.lennard_jones.OW]\n"
+                "epsilon = 0.1521\n"
+                "sigma_angstrom = 3.1507\n"
+                "\n"
+                "[force_provider.bond_types.\"OW-HW\"]\n"
+                "k = 1106.0\n"
+                "r0 = 0.9572\n"
+                "\n"
+                "[force_provider.angle_types.\"HW-OW-HW\"]\n"
+                "k = 200.0\n"
+                "theta0 = 104.52\n"
+                "\n"
+                "[force_provider.dihedral_types.\"X-CT-CT-X\"]\n"
+                "opls = [0.0, 0.0, 0.3, 0.0]"
             )
             self.force_options_container.add(self.classical_lj_text)
 
@@ -1156,6 +1341,21 @@ class GqteaMDInputBuilderUI:
             payload["gaussian_memory"] = self.gaussian_memory_input.value or ""
             payload["gaussian_reuse_guess"] = self.gaussian_reuse_guess_selection.value or "true"
         elif force_type == "classical":
+            payload["classical_mode"] = self.classical_mode_selection.value or "legacy"
+            payload["classical_energy_unit"] = self.classical_energy_unit_selection.value or "eV"
+            payload["classical_lj_cutoff_mode"] = self.classical_lj_cutoff_mode_selection.value or "plain"
+            payload["classical_nonbonded_exclusions"] = (
+                self.classical_nonbonded_exclusions_selection.value or "exclude_12_13"
+            )
+            payload["classical_lj_14_scale"] = self.classical_lj_14_scale_input.value or "0.5"
+            payload["classical_electrostatic_14_scale"] = self.classical_electrostatic_14_scale_input.value or "0.5"
+            payload["classical_atom_types_repeat"] = self.classical_atom_types_repeat_selection.value or "false"
+            payload["classical_detect_bonds"] = self.classical_detect_bonds_selection.value or "false"
+            payload["classical_combining_rule"] = self.classical_combining_rule_selection.value or "lorentz-berthelot"
+            payload["classical_type_charges"] = self.classical_type_charges_input.value or ""
+            payload["classical_coulomb"] = self.classical_coulomb_selection.value or "plain"
+            payload["classical_dsf_alpha"] = self.classical_dsf_alpha_input.value or "0.2"
+            payload["classical_missing_dihedrals"] = self.classical_missing_dihedrals_selection.value or "error"
             payload["classical_cutoff_angstrom"] = self.classical_cutoff_input.value or ""
             payload["classical_neighbor_skin_angstrom"] = self.classical_neighbor_skin_input.value or "2.0"
             payload["classical_tail_correction"] = self.classical_tail_selection.value or "false"
