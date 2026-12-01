@@ -330,6 +330,8 @@ class GqteaMDInputBuilder:
             lines.append(f"reuse_guess = {str(reuse_guess).lower()}")
         elif force_type == "classical":
             cutoff = self.parse_float(payload.get("classical_cutoff_angstrom", ""), "Classical cutoff", required=False)
+            if self.parse_bool(payload.get("classical_tail_correction", "false")) and cutoff is None:
+                raise ValueError("The classical tail correction requires a cutoff.")
             if cutoff is not None:
                 lines.append(f"cutoff_angstrom = {cutoff}")
                 skin = self.parse_float(
