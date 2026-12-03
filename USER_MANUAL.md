@@ -152,7 +152,7 @@ The program is a graphical application built with Python and Toga. Most tools fo
 The current application title identifies the toolkit as:
 
 ```text
-gQTEA-1.7.1 Molecular Analysis Toolkit
+gQTEA-1.7.2 Molecular Analysis Toolkit
 ```
 
 ## Installation and Requirements
@@ -7295,8 +7295,19 @@ venv\Lib\site-packages\glfw\glfw3.dll
 Version shown by the application:
 
 ```text
-gQTEA-1.7.1 Molecular Analysis Toolkit
+gQTEA-1.7.2 Molecular Analysis Toolkit
 ```
+
+Version 1.7.2 (December 2026) adds the [gqteashmd Input Builder](#gqteashmd-input-builder) to the **Inputs** tab. It writes the TOML input of gqteashmd 0.2.0, the group's surface-hopping molecular dynamics program, with every key of the input on six tabs. Before saving, it applies gqteashmd's own rules and lists every problem at once. **Validate with gqteashmd** can also run `gqteashmd validate` on the saved file in WSL. The [gqteaMD Input Builder](#gqteamd-input-builder) now writes inputs for gqteaMD on Linux (WSL, Oracle Linux or a cluster): the starting XYZ is referred to by its file name rather than its Windows path, and the Gaussian commands are `g16`/`g09`. Its surface-hopping options were removed, because excited-state dynamics now belong to gqteashmd. New options:
+
+- Thermostats: Nosé-Hoover chain (with a chain length) and Langevin.
+- Barostat: C-rescale for NPT runs (pressure, time constant, compressibility, interval) and *Log pressure*.
+- *Constrain H bonds* (RATTLE), so a 1 fs time step can replace 0.5 fs.
+- Velocity and force trajectory files.
+- *Reuse SCF guess* for Gaussian.
+- A damped shifted-force Coulomb term for UFF.
+- A Lennard-Jones tail correction for UFF and classical force fields (it needs a cutoff).
+- For classical force fields: units, charges, 1-4 scale factors, dihedral tables, shifted Lennard-Jones and a neighbor-list skin.
 
 Version 1.7.1 (November 2026) extends the [Gaussian 16 Input Builder](#gaussian-16-input-builder). **Load geometry...** now also reads Gaussian output files (`.log`, `.out`) and takes the geometry, charge and multiplicity of the last **completed** optimization; an output whose optimization did not converge is refused rather than imported. The new job type [Geometry optimization + excited states](#geometry-optimization--excited-states-job-type) writes one input with two linked steps: the optimization, then TD-SCF, TDA or CIS excitations at the optimized geometry, with their own method, basis set and number of states, read from the optimization's checkpoint and saved to a separate `<name>_excited.chk`. Its `<name>_excited.fchk` and `<name>.log` open directly in the 3D Molecular Viewer's Excitation and NTO tabs, which now find `<name>.log` beside `<name>_excited.fchk` by themselves. The Method panel's basis list gains *Read from checkpoint (ChkBasis)* for linked steps.
 
