@@ -1,5 +1,5 @@
 {
- "gqteashmd": "0.2.0",
+ "gqteashmd": "0.4.0.dev0",
  "tables": {
   "project": {
    "name": {
@@ -515,9 +515,18 @@
     "type": "float",
     "choices": null,
     "default": null,
-    "required": true,
+    "required": false,
     "bounds": {
      "gt": 0
+    }
+   },
+   "n_steps": {
+    "type": "int",
+    "choices": null,
+    "default": null,
+    "required": false,
+    "bounds": {
+     "ge": 2
     }
    },
    "dt_fs": {

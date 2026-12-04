@@ -306,7 +306,8 @@ class TestTomlText:
         values, _, _ = gi.parse_values(spec)
         method = values["electronic.method"]
         for k in gi.SCALARS:
-            if not gi.is_written(k, method, spec.include_dynamics) or values.get(k.name) is None:
+            if (not gi.is_written(k, method, spec.include_dynamics, spec.run_length)
+                    or values.get(k.name) is None):
                 continue
             table = data
             for part in k.table.split("."):
@@ -337,7 +338,7 @@ class TestTomlText:
 
     def test_the_header_and_comments(self):
         text = gi.toml_text(SHAPES["pause_after"], "p")
-        assert text.startswith("# gqteashmd 0.2.0 input written by the gqteaWinToga gqteashmd "
+        assert text.startswith("# gqteashmd 0.4.0 input written by the gqteaWinToga gqteashmd "
                                "Input Builder.")
         assert "dt_fs = 0.5" in text and "# time step" in text and text.endswith("\n")
 
@@ -374,11 +375,11 @@ class TestReopening:
                 "[dynamics]\ntmax_fs = 10\nhopping = 'tully'\ndt_fs = true\neselect_Eh = 0.1\n")
         back = gi.read_toml_text(text)
         problems = " | ".join(back.problems)
-        assert "[project] flavour is not a gqteashmd 0.2.0 key" in problems
-        assert "'colour' is not a gqteashmd 0.2.0 table" in problems
+        assert "[project] flavour is not a gqteashmd 0.4.0 key" in problems
+        assert "'colour' is not a gqteashmd 0.4.0 table" in problems
         assert "[dynamics] hopping = 'tully'" in problems and "(one of sharc, fssh, none)" in problems
         assert "[dynamics] dt_fs = True is not a valid float" in problems
-        assert "[dynamics] eselect_Eh is not a gqteashmd 0.2.0 key" in problems
+        assert "[dynamics] eselect_Eh is not a gqteashmd 0.4.0 key" in problems
         assert back.spec.value("dynamics.hopping") == "sharc"          # the default is kept
         assert back.spec.value("dynamics.tmax_fs") == "10.0" and back.spec.include_dynamics
 
@@ -503,7 +504,7 @@ class TestWsl:
         args = gi.validate_command("wsl.exe", "OracleLinux_9_5", gi.DEFAULT_COMMAND,
                                    r"C:\runs\my water\w.toml")
         assert args == ["wsl.exe", "-d", "OracleLinux_9_5", "--exec", "bash", "-lc",
-                        'conda activate gqteashmd-0.2.0 && gqteashmd validate "$1"', "_",
+                        'conda activate gqteashmd-0.4.0 && gqteashmd validate "$1"', "_",
                         "/mnt/c/runs/my water/w.toml"]
         assert gi.validate_command("wsl.exe", "", "gqteashmd", r"C:\w.toml") == [
             "wsl.exe", "--exec", "bash", "-lc", 'gqteashmd validate "$1"', "_", "/mnt/c/w.toml"]
@@ -541,15 +542,15 @@ class TestWsl:
         assert "check the 'gqteashmd command' field" in result.text
 
     @pytest.mark.parametrize("stderr", [
-        b"\nEnvironmentNameNotFound: Could not find conda environment: gqteashmd-0.2.0\n"
+        b"\nEnvironmentNameNotFound: Could not find conda environment: gqteashmd-0.4.0\n"
         b"You can list all discoverable environments with `conda info --envs`.\n",
-        b"Could not find conda environment: gqteashmd-0.2.0\n",
+        b"Could not find conda environment: gqteashmd-0.4.0\n",
     ])
     def test_a_missing_conda_environment_adds_a_hint_naming_it(self, stderr):
         run, _ = self.fake_run(1, stderr=stderr)
         result = gi.run_validate("Oracle", gi.DEFAULT_COMMAND, r"C:\w.toml", run=run, exe="wsl.exe")
         assert not result.ok
-        assert "The conda environment 'gqteashmd-0.2.0' was not found" in result.text
+        assert "The conda environment 'gqteashmd-0.4.0' was not found" in result.text
         assert "'gqteashmd command' field" in result.text
 
     def test_timeout_and_no_wsl(self, monkeypatch):
@@ -563,3 +564,63 @@ class TestWsl:
     def test_next_steps(self):
         text = gi.next_steps(r"C:\runs\w.toml")
         assert "cd /mnt/c/runs" in text and "gqteashmd validate w.toml" in text
+
+
+class TestRunLength:
+    """[dynamics] tmax_fs or n_steps, exactly one (gqteashmd 0.4.0)."""
+
+    def test_the_default_is_the_total_time(self):
+        spec = gi.defaults(cores=4)
+        assert spec.run_length == "time" and gi.RUN_LENGTHS == ("time", "steps")
+        assert spec.value("dynamics.tmax_fs") == "100.0" and spec.value("dynamics.n_steps") == "200"
+
+    def test_time_writes_tmax_fs_only(self):
+        data = tomllib.loads(gi.toml_text(shape("w", WATER_CIS), "w"))
+        assert "tmax_fs" in data["dynamics"] and "n_steps" not in data["dynamics"]
+
+    def test_steps_writes_n_steps_only(self):
+        spec = gi.changed(shape("w", WATER_CIS), {"dynamics.n_steps": "24"}, run_length="steps")
+        data = tomllib.loads(gi.toml_text(spec, "w"))
+        assert data["dynamics"]["n_steps"] == 24 and "tmax_fs" not in data["dynamics"]
+        assert errors(spec) == []
+
+    def test_the_unused_field_is_not_checked(self):
+        steps = gi.changed(shape("w", WATER_CIS), {"dynamics.tmax_fs": "1.2"}, run_length="steps")
+        assert errors(steps) == []
+        time = gi.changed(shape("w", WATER_CIS), {"dynamics.n_steps": "x"})
+        assert errors(time) == []
+
+    @pytest.mark.parametrize(("text", "fragment"), [
+        ("1", "dynamics.n_steps = 1 must be >= 2"),
+        ("2.5", "dynamics.n_steps must be an integer (got '2.5')"),
+        ("", "dynamics.n_steps is required"),
+    ])
+    def test_invalid_n_steps(self, text, fragment):
+        one_error(gi.changed(shape("w", WATER_CIS), {"dynamics.n_steps": text},
+                             run_length="steps"), fragment)
+
+    def test_steps_warn_that_gqteashmd_0_4_0_is_needed(self):
+        spec = gi.changed(shape("w", WATER_CIS), run_length="steps")
+        assert any("n_steps needs gqteashmd 0.4.0 or later" in w for w in warnings(spec))
+        assert not any("n_steps" in w for w in warnings(shape("w", WATER_CIS)))
+
+    def test_reading_n_steps_selects_the_steps_mode(self):
+        spec = gi.changed(shape("w", WATER_CIS), {"dynamics.n_steps": "24"}, run_length="steps")
+        back = gi.read_toml_text(gi.toml_text(spec, "w"))
+        assert back.problems == [] and back.spec.run_length == "steps"
+        assert back.spec.value("dynamics.n_steps") == "24"
+        assert back.spec.value("dynamics.tmax_fs") == "100.0"  # the default, greyed out
+        assert gi.comparable(back.spec) == gi.comparable(spec)
+
+    def test_reading_both_keys_is_a_problem(self):
+        back = gi.read_toml_text("[dynamics]\ntmax_fs = 10.0\nn_steps = 20\n")
+        assert back.spec.run_length == "time"
+        assert ("[dynamics] give either tmax_fs or n_steps, not both; tmax_fs is kept"
+                in back.problems)
+
+    def test_reading_neither_key_is_a_problem(self):
+        back = gi.read_toml_text("[dynamics]\ndt_fs = 0.5\n")
+        assert back.spec.run_length == "time"
+        assert ("[dynamics] needs tmax_fs or n_steps (the length of each trajectory); the "
+                "default tmax_fs is used" in back.problems)
+        assert gi.read_toml_text("[project]\nname = 'w'\n").problems == []

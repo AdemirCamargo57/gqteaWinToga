@@ -1,9 +1,9 @@
 """Dev-time check of the gqteashmd Input Builder against the real gqteashmd (never run by the suite).
 
-Run from venv/src on Windows, with WSL and gqteashmd 0.2.0 installed:
+Run from venv/src on Windows, with WSL and gqteashmd 0.4.0 installed:
 
     ..\\Scripts\\python.exe tools\\check_gqteashmd_inputs.py --distro OracleLinux_9_5 \\
-        --command "source ~/miniforge3/etc/profile.d/conda.sh && conda activate ~/release_check/0.2.0/env && gqteashmd" \\
+        --command "source ~/miniforge3/etc/profile.d/conda.sh && conda activate ~/release_check/0.4.0/env && gqteashmd" \\
         [--runs]
 
 Writes every shape of tests/gqteashmd_shapes.py into /tmp/gqteashmd_check/<name>/ in the

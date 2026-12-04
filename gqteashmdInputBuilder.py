@@ -41,7 +41,11 @@ RESTRICTED = ("dynamics.coupling", "frequencies.method", "dynamics.gradient_tran
 CONTROL_ATTRIBUTES = ("stem_input", "output_dir_input", "dynamics_switch", "window_low_input",
                       "window_high_input", "molecule_label", "status_label", "triplet_note_label",
                       "preview_output", "messages_output", "tabs", "casscf_box",
-                      "distro_selection", "command_input", "validate_button")
+                      "distro_selection", "command_input", "validate_button",
+                      "run_length_selection")
+# The [dynamics] run-length choice: which of tmax_fs and n_steps is written (and editable)
+RUN_LENGTH_LABELS = {"time": "total time (tmax_fs)", "steps": "number of steps (n_steps)"}
+RUN_LENGTH_FIELDS = {"time": "dynamics.tmax_fs", "steps": "dynamics.n_steps"}
 TAB_TITLES = tuple(title for title, _ in gk.TABS) + ("Preview", "Help")
 PREVIEW_TAB = TAB_TITLES.index("Preview")
 DEFAULT_NAME = gk.BY_NAME["project.name"].default
@@ -215,7 +219,10 @@ class GqteashmdInputBuilderUI:
                 continue
             common.append(self._heading(f"[{table}]"))
             if table == "dynamics":
-                common += [self._row(self.dynamics_switch), self.triplet_note_label]
+                common += [self._row(self.dynamics_switch), self.triplet_note_label,
+                           self._field("run length:", self.run_length_selection,
+                                       "give the length as a total time or as a number of steps "
+                                       "of dt_fs (n_steps needs gqteashmd 0.4.0)")]
             if table == "molecule":
                 self.molecule_label = toga.Label("", style=Pack(margin=(6, 0, 4, 0), flex=1))
                 common.append(self._row(self._label("geometry:"), self.molecule_label,
@@ -253,6 +260,10 @@ class GqteashmdInputBuilderUI:
         self.triplet_note_label = toga.Label("", style=Pack(color=self.HINT_COLOR, margin=(4, 0, 4, 0)))
         self.dynamics_switch = toga.Switch("Include the [dynamics] table (runs the dynamics and the "
                                            "analysis)", value=True, on_change=self.on_field_change)
+        self.run_length_selection = toga.Selection(items=list(RUN_LENGTH_LABELS.values()),
+                                                   value=RUN_LENGTH_LABELS["time"],
+                                                   style=Pack(width=260),
+                                                   on_change=self.on_field_change)
         panels = [self._build_tab(tables) for _, tables in gk.TABS]
         self.preview_output = toga.MultilineTextInput(readonly=True,
                                                       style=Pack(flex=2, font_family="monospace"))
@@ -351,7 +362,12 @@ class GqteashmdInputBuilderUI:
             window=((self.window_low_input.value or "").strip(),
                     (self.window_high_input.value or "").strip()),
             overrides=overrides, include_dynamics=bool(self.dynamics_switch.value),
-            molecule=self.molecule)
+            molecule=self.molecule, run_length=self._run_length())
+
+    def _run_length(self) -> str:
+        """The run length the choice names ("time" when unset)."""
+        value = self.run_length_selection.value
+        return next((key for key, label in RUN_LENGTH_LABELS.items() if label == value), "time")
 
     def load(self, spec: gi.GqteashmdJobSpec) -> List[str]:
         """Put a spec into the widgets; returns the notes of the values the window changed
@@ -380,6 +396,7 @@ class GqteashmdInputBuilderUI:
             _assign(self.window_high_input, "value", spec.window[1])
             self._set_override_rows(spec.overrides)
             _assign(self.dynamics_switch, "value", spec.include_dynamics)
+            _assign(self.run_length_selection, "value", RUN_LENGTH_LABELS[spec.run_length])
             self.molecule = spec.molecule
             self._last_name = spec.value("project.name")
         finally:
@@ -471,6 +488,9 @@ class GqteashmdInputBuilderUI:
             enabled["functional_custom_input"] = not casscf and functional.value == gk.CUSTOM
             enabled["basis_custom_input"] = basis.value == gk.CUSTOM
             enabled[widget_attr("electronic.grid_level")] = not casscf
+            for run_length, name in RUN_LENGTH_FIELDS.items():  # only the chosen one is written
+                enabled[widget_attr(name)] = dynamics and spec.run_length == run_length
+            enabled["run_length_selection"] = dynamics
             for attr, on in enabled.items():
                 _assign(getattr(self, attr), "enabled", on)
             for switch in self.state_switches["analysis.fit_states"]:

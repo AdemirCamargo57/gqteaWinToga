@@ -1,11 +1,15 @@
-"""gqteashmdKeywords.KEYS against gqteashmd 0.2.0's own schema (tools/export_gqteashmd_schema.py)."""
+"""gqteashmdKeywords.KEYS against gqteashmd 0.4.0's own schema (tools/export_gqteashmd_schema.py).
+
+The export was taken from gqteashmd 0.4.0.dev0 (the branch that added [dynamics] n_steps); re-export
+it from the 0.4.0 release when it exists.
+"""
 import json
 from pathlib import Path
 
 import gqteashmdKeywords as gk
 
-EXPORT = json.loads((Path(__file__).parent / "data" / "gqteashmd" / "schema_0.2.0.json")
-                    .read_text(encoding="utf-8"))
+EXPORT = json.loads((Path(__file__).parent / "data" / "gqteashmd"
+                     / f"schema_{gk.GQTEASHMD_VERSION}.json").read_text(encoding="utf-8"))
 EXPORT_TYPE = {gk.INT: "int", gk.FLOAT: "float", gk.STR: "str", gk.PATH: "path",
                gk.GEOMETRY: "path", gk.BOOL: "bool", gk.CHOICE: "choice", gk.STATES: "list[str]",
                gk.STAGES: "list[str]", gk.WINDOW: "tuple[float, float]"}
@@ -14,7 +18,7 @@ EXPORT_TYPE = {gk.INT: "int", gk.FLOAT: "float", gk.STR: "str", gk.PATH: "path",
 OWN_DEFAULTS = {"project.name", "project.directory", "molecule.geometry", "resources.total_cores",
                 "resources.total_memory_mb", "electronic.method", "electronic.basis",
                 "electronic.functional", "electronic.singlets", "electronic.casscf.ncas",
-                "electronic.casscf.nelecas", "dynamics.tmax_fs"}
+                "electronic.casscf.nelecas", "dynamics.tmax_fs", "dynamics.n_steps"}
 
 
 def exported():
@@ -23,7 +27,7 @@ def exported():
 
 
 def test_the_export_is_of_the_targeted_release():
-    assert EXPORT["gqteashmd"] == gk.GQTEASHMD_VERSION
+    assert EXPORT["gqteashmd"].split(".dev")[0] == gk.GQTEASHMD_VERSION
 
 
 def test_the_table_has_exactly_gqteashmds_keys():
