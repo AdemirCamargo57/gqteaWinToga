@@ -128,6 +128,24 @@ class TestControls:
         assert ui.w_dynamics_dt_fs.enabled is False and ui.w_analysis_estimator.enabled is False
         assert ui.collect().include_dynamics is False
 
+    def test_the_run_length_choice_enables_one_field(self, tmp_path):
+        ui = make_ui(tmp_path)
+        assert ui.run_length_selection.value == gb.RUN_LENGTH_LABELS["time"]
+        assert ui.w_dynamics_tmax_fs.enabled is True and ui.w_dynamics_n_steps.enabled is False
+        change(ui, "run_length_selection", gb.RUN_LENGTH_LABELS["steps"])
+        assert ui.w_dynamics_tmax_fs.enabled is False and ui.w_dynamics_n_steps.enabled is True
+        assert ui.collect().run_length == "steps"
+        change(ui, "dynamics_switch", False)
+        assert ui.w_dynamics_tmax_fs.enabled is False and ui.w_dynamics_n_steps.enabled is False
+        assert ui.run_length_selection.enabled is False
+
+    def test_loading_an_n_steps_spec_selects_steps(self, tmp_path):
+        ui = make_ui(tmp_path)
+        ui.load(SHAPES["water_cis_n_steps"])
+        assert ui.run_length_selection.value == gb.RUN_LENGTH_LABELS["steps"]
+        assert ui.w_dynamics_n_steps.enabled is True and ui.w_dynamics_tmax_fs.enabled is False
+        assert ui.collect().run_length == "steps"
+
     def test_singlets_rebuild_the_state_switches(self, tmp_path):
         ui = make_ui(tmp_path)
         change(ui, "electronic.singlets", "4")
@@ -234,7 +252,7 @@ class TestFilesAndActions:
         ui = make_ui(tmp_path)
         ui.load(SHAPES["pause_after"])
         asyncio.run(ui.preview(None))
-        assert ui.preview_output.value.startswith("# gqteashmd 0.2.0 input")
+        assert ui.preview_output.value.startswith("# gqteashmd 0.4.0 input")
         assert ui.tabs.current_tab == gb.PREVIEW_TAB and not ui.dialogs
 
     def test_save_writes_both_files_and_says_what_next(self, tmp_path):
@@ -475,7 +493,7 @@ def test_the_help_text_explains_the_dynamics_switch_and_the_wsl_fields():
     from help import HelpGqteaWin
     text = " ".join(HelpGqteaWin.help_gqteashmd_input.split())
     for phrase in ("Include the [dynamics] table", "no [dynamics] table is written",
-                   "WSL distribution", "gqteashmd command", "gqteashmd-0.2.0",
+                   "WSL distribution", "gqteashmd command", "gqteashmd-0.4.0",
                    "the checks catch the rest", "total_cores and total_memory_mb"):
         assert phrase in text, phrase
     assert "offers only the combinations" not in text

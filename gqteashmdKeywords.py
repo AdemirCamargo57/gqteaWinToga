@@ -1,11 +1,11 @@
 """
-The keys of the gqteashmd 0.2.0 input file as one table (no Toga).
+The keys of the gqteashmd 0.4.0 input file as one table (no Toga).
 
 Spec: docs/superpowers/specs/2026-11-30-gqteashmd-input-builder-design.md (section 2.1). The window
 (gqteashmdInputBuilder) builds one control per entry and gqteashmdInput checks, writes and reads
 them, so a new gqteashmd key is one entry here. tests/test_gqteashmdKeywords.py and
 tests/test_gqteashmdSchema.py compare the table with itself and with an export of gqteashmd's own
-schema (tests/data/gqteashmd/schema_0.2.0.json, written by tools/export_gqteashmd_schema.py).
+schema (tests/data/gqteashmd/schema_0.4.0.json, written by tools/export_gqteashmd_schema.py).
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, Tuple
 
-GQTEASHMD_VERSION = "0.2.0"
+GQTEASHMD_VERSION = "0.4.0"
 
 INT, FLOAT, STR, PATH, BOOL, CHOICE = "int", "float", "str", "path", "bool", "choice"
 GEOMETRY, STATES, STAGES, WINDOW = "geometry", "states", "stages", "window"
@@ -174,8 +174,10 @@ KEYS: Tuple[KeySpec, ...] = (
     _k("selection", "allow_fewer", BOOL, False, "accept fewer trajectories than requested",
        advanced=True),
     # [dynamics]
-    _k("dynamics", "tmax_fs", FLOAT, 100.0, "length of each trajectory; a multiple of dt_fs",
-       required=True, low=0, low_open=True),
+    _k("dynamics", "tmax_fs", FLOAT, 100.0, "length of each trajectory (fs); a multiple of dt_fs",
+       low=0, low_open=True),
+    _k("dynamics", "n_steps", INT, 200, "length of each trajectory in steps of dt_fs, instead of "
+       "tmax_fs (needs gqteashmd 0.4.0)", low=2),
     _k("dynamics", "dt_fs", FLOAT, 0.5, "time step", low=0, low_open=True),
     _k("dynamics", "coupling", CHOICE, "overlap", "overlap: every method; nacdr: casscf only",
        choices=("overlap", "nacdr")),

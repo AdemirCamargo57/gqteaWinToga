@@ -1,6 +1,6 @@
 """Job shapes for the gqteashmd Input Builder tests and tools/check_gqteashmd_inputs.py.
 
-SHAPES are valid inputs (the builder's checks pass and gqteashmd 0.2.0 must accept them),
+SHAPES are valid inputs (the builder's checks pass and gqteashmd 0.4.0 must accept them),
 NEGATIVES break one rule each (name, spec, a fragment that both the builder's message and
 gqteashmd's must contain), RUNS are small inputs that tools/check_gqteashmd_inputs.py --runs runs
 through `gqteashmd run`.
@@ -87,6 +87,10 @@ SHAPES = {
         "dynamics.gradient_transformation": "none", "analysis.estimator": "complete",
         "analysis.fit_population": "quantum", "analysis.exclude_energy_jumps": "true"}),
     "analysis_disabled": shape("analysis_disabled", {**WATER_CIS, "analysis.enabled": "false"}),
+    "water_cis_n_steps": shape("water_cis_n_steps", {
+        **WATER_CIS, "sampling.n_samples": "20", "selection.n_trajectories": "5",
+        "selection.allow_fewer": "true", "dynamics.n_steps": "40", "dynamics.tmax_fs": ""},
+        run_length="steps"),
     "custom_names": shape("custom_names", {"electronic.basis": "cc-pvtz",
                                            "electronic.functional": "m06-2x",
                                            "electronic.grid_level": "5"}),
@@ -136,4 +140,6 @@ NEGATIVES = (
     ("n_bootstrap", gi.changed(_NEG, {"analysis.n_bootstrap": "50"}), "n_bootstrap"),
     ("window_order", gi.changed(_NEG, window=("6.0", "4.0")), "energy_window_eV"),
     ("name_pattern", gi.changed(_NEG, {"project.name": "my molecule"}), "project.name"),
+    ("n_steps_one", gi.changed(_NEG, {"dynamics.n_steps": "1"}, run_length="steps"),
+     "n_steps"),
 )

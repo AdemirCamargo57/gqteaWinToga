@@ -3,8 +3,8 @@
 Never run by the suite. Run it in WSL, with the gqteashmd release the builder targets, from
 venv/src (paths as WSL sees them):
 
-    ~/release_check/0.2.0/env/bin/python tools/export_gqteashmd_schema.py \
-        tests/data/gqteashmd/schema_0.2.0.json
+    ~/release_check/0.4.0/env/bin/python tools/export_gqteashmd_schema.py \
+        tests/data/gqteashmd/schema_0.4.0.json
 
 It writes every table, key, type, default, choices and bounds of gqteashmd's pydantic models;
 tests/test_gqteashmdSchema.py then requires gqteashmdKeywords.KEYS to agree with it.

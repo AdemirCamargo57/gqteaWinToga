@@ -2598,7 +2598,7 @@ and Excitation tabs).
     help_gqteashmd_input = """GQTEASHMD INPUT BUILDER
 
 Writes the input file of gqteashmd, the group's surface-hopping molecular dynamics program
-(gqteashmd 0.2.0, Linux/WSL), and checks that gqteashmd will accept it.
+(gqteashmd 0.4.0, Linux/WSL), and checks that gqteashmd will accept it.
 
 1. Load geometry...: any structure file the app reads (.xyz, a Gaussian input or output, .fchk,
    .pdb, .mol, .sdf). Its charge is taken when the file gives one. gqteashmd takes closed-shell
@@ -2618,10 +2618,17 @@ Include the [dynamics] table (Dynamics tab): switched off, no [dynamics] table i
 gqteashmd stops after the initial-state selection; the dynamics and analysis stages do not run
 and their controls are disabled.
 
+Run length (Dynamics tab): the length of every trajectory, either as a total time (tmax_fs, in
+fs, a multiple of dt_fs) or as a number of steps of dt_fs (n_steps, 2 or more): n_steps = 200
+with dt_fs = 0.5 is the same run as tmax_fs = 100. Only the chosen key is written (gqteashmd
+takes exactly one) and only its field can be edited. n_steps needs gqteashmd 0.4.0 or later;
+0.3.0 and earlier refuse it, so keep the total time for them. Open input... selects the choice
+from the key the file holds.
+
 Validate's fields (Advanced box of the first tab): WSL distribution chooses the WSL
 distribution that has gqteashmd; gqteashmd command is typed in WSL before 'validate <file>'.
-The default command activates the conda environment gqteashmd-0.2.0
-(conda activate gqteashmd-0.2.0 && gqteashmd): edit it to match your install.
+The default command activates the conda environment gqteashmd-0.4.0
+(conda activate gqteashmd-0.4.0 && gqteashmd): edit it to match your install.
 
 Open input... reads an existing gqteashmd .toml back into the form; keys it does not know and
 invalid values are listed, never dropped silently.

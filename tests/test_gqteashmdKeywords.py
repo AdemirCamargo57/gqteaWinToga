@@ -14,7 +14,7 @@ KINDS = {gk.INT, gk.FLOAT, gk.STR, gk.PATH, gk.BOOL, gk.CHOICE, gk.GEOMETRY, gk.
 
 def test_names_are_unique_and_tables_known():
     names = [k.name for k in gk.KEYS]
-    assert len(names) == len(set(names)) == 83
+    assert len(names) == len(set(names)) == 84
     assert {k.table for k in gk.KEYS} == set(gk.TABLE_ORDER)
     assert set(gk.BY_NAME) == set(names)
 
@@ -65,3 +65,14 @@ def test_the_table_imports_no_toga():
     code = "import sys, gqteashmdKeywords; print('toga' in sys.modules)"
     done = subprocess.run([sys.executable, "-c", code], cwd=SRC, capture_output=True, text=True)
     assert done.stdout.strip() == "False", done.stderr
+
+
+def test_the_run_length_is_tmax_fs_or_n_steps():
+    tmax, steps = gk.BY_NAME["dynamics.tmax_fs"], gk.BY_NAME["dynamics.n_steps"]
+    assert (tmax.kind, tmax.default, tmax.required) == (gk.FLOAT, 100.0, False)
+    assert (steps.kind, steps.default, steps.required) == (gk.INT, 200, False)
+    assert (steps.low, steps.low_open) == (2, False)
+    names = [k.name for k in gk.table_keys("dynamics")]
+    assert names.index("dynamics.n_steps") == names.index("dynamics.tmax_fs") + 1
+    assert "gqteashmd 0.4.0" in steps.comment
+    assert gk.GQTEASHMD_VERSION == "0.4.0"

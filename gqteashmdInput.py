@@ -3,7 +3,7 @@ The gqteashmd Input Builder's logic (no Toga): the job spec, gqteashmd's rules, 
 reading a .toml back, the geometry file and the optional `gqteashmd validate` through WSL.
 
 Spec: docs/superpowers/specs/2026-11-30-gqteashmd-input-builder-design.md (sections 3 and 4).
-The rules are ported from gqteashmd 0.2.0 (src/gqteashmd/config/schema.py and the stages'
+The rules are ported from gqteashmd 0.4.0 (src/gqteashmd/config/schema.py and the stages'
 check_config); the messages use its key names and wording. tools/check_gqteashmd_inputs.py runs
 generated files through the real program.
 """
@@ -35,6 +35,10 @@ SMALL_ENSEMBLE = 50
 ACCEPTANCE_GUESS = 0.3
 MAX_COUNTED_NCAS = 64          # above these the CASSCF state counts are estimated first
 MAX_COUNTED_NELECAS = 128      # (_count_is_far_above)
+# [dynamics] run length: "time" writes tmax_fs, "steps" writes n_steps (gqteashmd 0.4.0 takes
+# exactly one of the two)
+RUN_LENGTHS = ("time", "steps")
+RUN_LENGTH_KEYS = {"dynamics.tmax_fs": "time", "dynamics.n_steps": "steps"}
 
 
 def scalar_keys() -> Tuple[gk.KeySpec, ...]:
@@ -78,7 +82,8 @@ class StageOverride:
 @dataclass
 class GqteashmdJobSpec:
     """The form as text: ``values`` maps every scalar KeySpec.name to its text; the rest are the
-    lists, the energy window, the stage overrides, the [dynamics] switch and the molecule."""
+    lists, the energy window, the stage overrides, the [dynamics] switch, the run length (one of
+    RUN_LENGTHS) and the molecule."""
     values: Dict[str, str]
     states: Tuple[str, ...] = ()
     fit_states: Tuple[str, ...] = ()
@@ -87,6 +92,7 @@ class GqteashmdJobSpec:
     overrides: Tuple[StageOverride, ...] = ()
     include_dynamics: bool = True
     molecule: Optional[Molecule] = None
+    run_length: str = "time"
 
     def value(self, name: str) -> str:
         return (self.values.get(name) or "").strip()
@@ -129,11 +135,13 @@ def int_or_none(text: Optional[str]) -> Optional[int]:
     return int(number) if math.isfinite(number) and number.is_integer() else None
 
 
-def is_written(k: gk.KeySpec, method: Optional[str], include_dynamics: bool) -> bool:
-    """Whether a scalar key goes into the file: [dynamics] only when included, [electronic.casscf]
-    only for casscf, the functional never for casscf."""
+def is_written(k: gk.KeySpec, method: Optional[str], include_dynamics: bool,
+               run_length: str = "time") -> bool:
+    """Whether a scalar key goes into the file: [dynamics] only when included, and of tmax_fs and
+    n_steps only the one the run length names; [electronic.casscf] only for casscf, the functional
+    never for casscf."""
     if k.table == "dynamics":
-        return include_dynamics
+        return include_dynamics and RUN_LENGTH_KEYS.get(k.name, run_length) == run_length
     if k.table == "electronic.casscf":
         return method == "casscf"
     if k.name == "electronic.functional":
@@ -212,7 +220,7 @@ def parse_values(spec: GqteashmdJobSpec) -> Tuple[Dict[str, Any], List[str], Lis
     range_errors: List[str] = []
     method = spec.value("electronic.method")
     for k in SCALARS:
-        if not is_written(k, method, spec.include_dynamics):
+        if not is_written(k, method, spec.include_dynamics, spec.run_length):
             continue
         try:
             value = parse_scalar(k, spec.values.get(k.name, ""))
@@ -549,6 +557,9 @@ def _warnings(spec: GqteashmdJobSpec, v: Dict[str, Any],
     if dynamics and trajectories is not None and trajectories < SMALL_ENSEMBLE:
         found.append(f"selection.n_trajectories = {trajectories}: the analysis flags ensembles of "
                      f"fewer than {SMALL_ENSEMBLE} trajectories as not statistically reliable")
+    if dynamics and spec.run_length == "steps":
+        found.append("dynamics.n_steps needs gqteashmd 0.4.0 or later: 0.3.0 and earlier refuse "
+                     "it (use the total time, tmax_fs, for them)")
     if dynamics and (v.get("electronic.triplets") or 0) > 0:
         found.append("dynamics with triplets and spin-orbit coupling is new in gqteashmd 0.2.0: "
                      "not yet for reported results (see the student guide)")
@@ -635,7 +646,8 @@ def _key_line(k: gk.KeySpec, values: Dict[str, Any], spec: GqteashmdJobSpec, ste
         if window is None:
             return None
         return _line(f"{k.key} = [{repr(window[0])}, {repr(window[1])}]", k.comment)
-    if not is_written(k, method, spec.include_dynamics) or values.get(k.name) is None:
+    if (not is_written(k, method, spec.include_dynamics, spec.run_length)
+            or values.get(k.name) is None):
         return None
     return _line(f"{k.key} = {toml_value(k, values[k.name])}", k.comment)
 
@@ -819,9 +831,21 @@ def read_toml_text(text: str, name: str = "the input") -> Reopened:
             problems.append(f"'{table_name}' is not a gqteashmd {version} table")
             continue
         read_table(table_name, table)
+    run_length = "time"
+    dynamics = data.get("dynamics")
+    if isinstance(dynamics, dict):
+        has_time, has_steps = "tmax_fs" in dynamics, "n_steps" in dynamics
+        if has_time and has_steps:
+            problems.append("[dynamics] give either tmax_fs or n_steps, not both; tmax_fs is kept")
+        elif has_steps:
+            run_length = "steps"
+        elif not has_time:
+            problems.append("[dynamics] needs tmax_fs or n_steps (the length of each trajectory); "
+                            "the default tmax_fs is used")
     spec = GqteashmdJobSpec(values=values, states=lists["states"], fit_states=lists["fit_states"],
                             pause_after=lists["pause_after"], window=window,
-                            overrides=tuple(overrides), include_dynamics="dynamics" in data)
+                            overrides=tuple(overrides), include_dynamics="dynamics" in data,
+                            run_length=run_length)
     return Reopened(spec, problems, geometry)
 
 
@@ -830,7 +854,7 @@ def comparable(spec: GqteashmdJobSpec) -> Dict[str, Any]:
     values, _, _ = parse_values(spec)
     method = values.get("electronic.method")
     out: Dict[str, Any] = {k.name: values.get(k.name) for k in SCALARS
-                           if is_written(k, method, spec.include_dynamics)}
+                           if is_written(k, method, spec.include_dynamics, spec.run_length)}
     out["selection.states"] = tuple(spec.states)
     out["analysis.fit_states"] = tuple(spec.fit_states)
     out["workflow.pause_after"] = tuple(spec.pause_after)
@@ -839,6 +863,7 @@ def comparable(spec: GqteashmdJobSpec) -> Dict[str, Any]:
         (stage, tuple(sorted((key, v) for key, v in parsed.items() if v is not None)))
         for stage, parsed in parse_overrides(spec)[0])
     out["include_dynamics"] = spec.include_dynamics
+    out["run_length"] = spec.run_length if spec.include_dynamics else None
     return out
 
 
@@ -939,7 +964,7 @@ def read_toml_file(path) -> Reopened:
 # ----------------------------------------------------------------------
 # The optional check with the real gqteashmd through WSL (spec section 4)
 # ----------------------------------------------------------------------
-DEFAULT_COMMAND = "conda activate gqteashmd-0.2.0 && gqteashmd"
+DEFAULT_COMMAND = "conda activate gqteashmd-0.4.0 && gqteashmd"
 DEFAULT_DISTRIBUTION = "(default distribution)"
 VALIDATE_TIMEOUT_S = 60
 COMMAND_HINT = ("The gqteashmd command was not found: check the 'gqteashmd command' field (for "
