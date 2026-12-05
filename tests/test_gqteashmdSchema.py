@@ -1,7 +1,6 @@
 """gqteashmdKeywords.KEYS against gqteashmd 0.4.0's own schema (tools/export_gqteashmd_schema.py).
 
-The export was taken from gqteashmd 0.4.0.dev0 (the branch that added [dynamics] n_steps); re-export
-it from the 0.4.0 release when it exists.
+The export was taken from the gqteashmd 0.4.0 release wheel (2026-12-05).
 """
 import json
 from pathlib import Path
