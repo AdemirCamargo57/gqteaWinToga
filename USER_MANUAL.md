@@ -152,7 +152,7 @@ The program is a graphical application built with Python and Toga. Most tools fo
 The current application title identifies the toolkit as:
 
 ```text
-gQTEA-1.7.2 Molecular Analysis Toolkit
+gQTEA-1.7.3 Molecular Analysis Toolkit
 ```
 
 ## Installation and Requirements
@@ -1138,20 +1138,20 @@ Job 1 optimizes the N state from the geometry of the Molecule panel. Jobs 2 and 
 
 #### gqteashmd Input Builder
 
-**Inputs > gqteashmd Input Builder** writes the input file of **gqteashmd 0.2.0**, the group's surface-hopping molecular dynamics program (Linux, run in WSL), and checks that gqteashmd will accept it. Nothing is run from the window.
+**Inputs > gqteashmd Input Builder** writes the input file of **gqteashmd 0.4.0**, the group's surface-hopping molecular dynamics program (Linux, run in WSL), and checks that gqteashmd will accept it. Nothing is run from the window.
 
 1. **Load geometry...** reads any structure file the app reads (`.xyz`, a Gaussian input or output, `.fchk`, `.pdb`, `.mol`, `.sdf`) and takes its charge when the file gives one. gqteashmd takes closed-shell singlet molecules only.
-2. Six tabs hold **every key** of the gqteashmd input: *Project & resources*, *Electronic structure*, *Geometry & frequencies*, *Sampling & excitations*, *Dynamics* and *Analysis*. Each key starts at gqteashmd's own default, except `total_cores` and `total_memory_mb`, which have no gqteashmd default: the builder fills them from this PC. The keys most runs leave alone are in the **Advanced** box at the bottom of each tab. Choices are dropdowns. The form restricts some choices: CASSCF shows its active-space box, `nacdr` couplings are offered only with CASSCF and analytic frequencies only without it, `hopping = fssh` and `ekin_correction = parallel_nac` (both use the nonadiabatic coupling vectors) only with `coupling = nacdr`, and with triplets in the dynamics only the spin-orbit settings gqteashmd allows are offered. Changing the coupling back to `overlap` resets them to `sharc` and `parallel_vel`, and the status line says so. The builder's checks catch the rest, for example a `tmax_fs` that is not a multiple of `dt_fs`. Switching off *Include the [dynamics] table* writes an input that stops after the initial-state selection.
+2. Six tabs hold **every key** of the gqteashmd input: *Project & resources*, *Electronic structure*, *Geometry & frequencies*, *Sampling & excitations*, *Dynamics* and *Analysis*. Each key starts at gqteashmd's own default, except `total_cores` and `total_memory_mb`, which have no gqteashmd default: the builder fills them from this PC. The keys most runs leave alone are in the **Advanced** box at the bottom of each tab. Choices are dropdowns. The form restricts some choices: CASSCF shows its active-space box, `nacdr` couplings are offered only with CASSCF and analytic frequencies only without it, `hopping = fssh` and `ekin_correction = parallel_nac` (both use the nonadiabatic coupling vectors) only with `coupling = nacdr`, and with triplets in the dynamics only the spin-orbit settings gqteashmd allows are offered. Changing the coupling back to `overlap` resets them to `sharc` and `parallel_vel`, and the status line says so. The builder's checks catch the rest, for example a `tmax_fs` that is not a multiple of `dt_fs`. On the *Dynamics* tab, **Run length** chooses whether each trajectory's length is a total time (`tmax_fs`) or a number of time steps of `dt_fs` (`n_steps`, gqteashmd 0.4.0 or later). Only that field can be edited and only that key is written. Switching off *Include the [dynamics] table* writes an input that stops after the initial-state selection.
 3. **Preview** shows the file and the warnings. **Save** writes `<name>.toml` and `<name>.xyz` into the output folder (UTF-8, Linux line endings), then reads the `.toml` back to check it. Every key is written with a short comment, so the file records exactly what will run.
-4. **Validate with gqteashmd** (optional; needs WSL with gqteashmd installed) runs `gqteashmd validate` on the saved file and shows its answer. Set the WSL distribution and the command that starts gqteashmd (default `conda activate gqteashmd-0.2.0 && gqteashmd`) in the Advanced box of the first tab.
+4. **Validate with gqteashmd** (optional; needs WSL with gqteashmd installed) runs `gqteashmd validate` on the saved file and shows its answer. Set the WSL distribution and the command that starts gqteashmd (default `conda activate gqteashmd-0.4.0 && gqteashmd`) in the Advanced box of the first tab.
 
 **Open input...** reads an existing gqteashmd `.toml`; keys the builder does not know and invalid values are listed, and the rest is loaded.
 
-Before saving, the builder applies gqteashmd 0.2.0's rules itself (ranges, the CASSCF state counts, the time step, the couplings, the triplet rules, the selected states), lists every problem at once, and warns about settings gqteashmd accepts but that are risky (a DFT grid below 5 with dynamics, too few samples for the requested trajectories, fewer than 50 trajectories, triplet dynamics). **The project directory** must be a Linux path: gqteashmd refuses a directory on a Windows drive (`/mnt/c/...`) or under OneDrive, and the default is `~/gqteashmd-runs/<name>`.
+Before saving, the builder applies gqteashmd 0.4.0's rules itself (ranges, the CASSCF state counts, the time step, the couplings, the triplet rules, the selected states), lists every problem at once, and warns about settings gqteashmd accepts but that are risky (a DFT grid below 5 with dynamics, too few samples for the requested trajectories, fewer than 50 trajectories, triplet dynamics). **The project directory** must be a Linux path: gqteashmd refuses a directory on a Windows drive (`/mnt/c/...`) or under OneDrive, and the default is `~/gqteashmd-runs/<name>`.
 
 Example (the start of a written file):
 
-    # gqteashmd 0.2.0 input written by the gqteaWinToga gqteashmd Input Builder.
+    # gqteashmd 0.4.0 input written by the gqteaWinToga gqteashmd Input Builder.
     # Check it with `gqteashmd validate <file>`, run it with `gqteashmd run <file>` (Linux/WSL).
     schema_version = 1
 
@@ -7295,8 +7295,10 @@ venv\Lib\site-packages\glfw\glfw3.dll
 Version shown by the application:
 
 ```text
-gQTEA-1.7.2 Molecular Analysis Toolkit
+gQTEA-1.7.3 Molecular Analysis Toolkit
 ```
+
+Version 1.7.3 (December 2026) updates the [gqteashmd Input Builder](#gqteashmd-input-builder) for gqteashmd 0.4.0. The *Dynamics* tab has a new **Run length** choice: give each trajectory's length as a total time (`tmax_fs`, the default) or as a number of time steps (`n_steps`, which needs gqteashmd 0.4.0 or later). Only the chosen key is written. The form no longer offers `hopping = fssh` or `ekin_correction = parallel_nac` unless `coupling = nacdr`, because both need the nonadiabatic coupling vectors that only `nacdr` provides. Before, you could select them with `coupling = overlap` and Preview then refused the input.
 
 Version 1.7.2 (December 2026) adds the [gqteashmd Input Builder](#gqteashmd-input-builder) to the **Inputs** tab. It writes the TOML input of gqteashmd 0.2.0, the group's surface-hopping molecular dynamics program, with every key of the input on six tabs. Before saving, it applies gqteashmd's own rules and lists every problem at once. **Validate with gqteashmd** can also run `gqteashmd validate` on the saved file in WSL. The [gqteaMD Input Builder](#gqteamd-input-builder) now writes inputs for gqteaMD on Linux (WSL, Oracle Linux or a cluster): the starting XYZ is referred to by its file name rather than its Windows path, and the Gaussian commands are `g16`/`g09`. Its surface-hopping options were removed, because excited-state dynamics now belong to gqteashmd. New options:
 
