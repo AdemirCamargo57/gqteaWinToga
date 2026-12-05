@@ -2607,8 +2607,9 @@ Writes the input file of gqteashmd, the group's surface-hopping molecular dynami
    total_cores and total_memory_mb, which gqteashmd has no default for: the builder fills them
    from this PC. The Advanced box at the bottom of each tab holds the keys most runs leave alone.
    Choices are dropdowns. The form restricts some choices (for example, no 'nacdr' couplings
-   without CASSCF, and only the spin-orbit settings when triplets are in the dynamics) and the
-   checks catch the rest (for example, hopping = fssh without coupling = nacdr).
+   without CASSCF, hopping = fssh and ekin_correction = parallel_nac only with coupling = nacdr,
+   and only the spin-orbit settings when triplets are in the dynamics) and the checks catch the
+   rest (for example, a tmax_fs that is not a multiple of dt_fs).
 3. Preview shows the file and any warnings; Save writes <name>.toml and <name>.xyz into the output
    folder (UTF-8, Linux line endings) and reads the file back to check it.
 4. Validate with gqteashmd (optional, needs WSL with gqteashmd installed) runs

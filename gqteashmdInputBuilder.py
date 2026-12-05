@@ -472,10 +472,14 @@ class GqteashmdInputBuilderUI:
                                     else gk.BY_NAME["frequencies.method"].choices)
             notes += self._restrict("dynamics.gradient_transformation",
                                     ("none",) if spin_orbit else ("ngt", "none"))
-            notes += self._restrict("dynamics.hopping", ("sharc", "none") if spin_orbit
-                                    else gk.BY_NAME["dynamics.hopping"].choices)
-            notes += self._restrict("dynamics.ekin_correction", ("parallel_vel",) if spin_orbit
-                                    else gk.BY_NAME["dynamics.ekin_correction"].choices)
+            # fssh and parallel_nac use the NAC vectors, which only coupling = nacdr provides
+            # (read after its own restriction above, which may have changed it)
+            nac_vectors = getattr(self, widget_attr("dynamics.coupling")).value == "nacdr"
+            notes += self._restrict("dynamics.hopping", gk.BY_NAME["dynamics.hopping"].choices
+                                    if nac_vectors and not spin_orbit else ("sharc", "none"))
+            notes += self._restrict("dynamics.ekin_correction",
+                                    gk.BY_NAME["dynamics.ekin_correction"].choices
+                                    if nac_vectors and not spin_orbit else ("parallel_vel",))
             notes += self._restrict("analysis.fit_population",
                                     gk.BY_NAME["analysis.fit_population"].choices
                                     if spec.value("analysis.estimator") == "complete"

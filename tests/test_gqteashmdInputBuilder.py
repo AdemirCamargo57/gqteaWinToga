@@ -116,6 +116,32 @@ class TestControls:
         assert "gradient_transformation" in ui.status_label.text
         assert ui.triplet_note_label.text == gb.TRIPLET_NOTE
 
+    def test_nac_based_choices_need_nacdr_coupling(self, tmp_path):
+        ui = make_ui(tmp_path)  # tda: overlap is the only coupling
+        assert ui.w_dynamics_hopping.items == ["sharc", "none"]
+        assert ui.w_dynamics_ekin_correction.items == ["parallel_vel"]
+        change(ui, "electronic.method", "casscf")
+        assert ui.w_dynamics_hopping.items == ["sharc", "none"]  # still overlap
+        change(ui, "dynamics.coupling", "nacdr")
+        assert ui.w_dynamics_hopping.items == ["sharc", "fssh", "none"]
+        assert ui.w_dynamics_ekin_correction.items == ["parallel_vel", "parallel_nac"]
+        change(ui, "dynamics.hopping", "fssh")
+        change(ui, "dynamics.ekin_correction", "parallel_nac")
+        assert ui.w_dynamics_hopping.value == "fssh"
+        change(ui, "dynamics.coupling", "overlap")
+        assert ui.w_dynamics_hopping.value == "sharc"
+        assert ui.w_dynamics_ekin_correction.value == "parallel_vel"
+        assert "dynamics.hopping set to sharc" in ui.status_label.text
+        assert not any("nacdr" in e for e in gi.check(ui.collect(), machine=(None, None)).errors)
+
+    def test_an_fssh_input_with_nacdr_loads_unchanged(self, tmp_path):
+        ui = make_ui(tmp_path)
+        spec = gi.changed(SHAPES["ethylene_casscf_dynamics"],
+                          {"dynamics.hopping": "fssh", "dynamics.ekin_correction": "parallel_nac"})
+        assert ui.load(spec) == []
+        assert ui.w_dynamics_hopping.value == "fssh"
+        assert ui.w_dynamics_ekin_correction.value == "parallel_nac"
+
     def test_quantum_fit_needs_complete(self, tmp_path):
         ui = make_ui(tmp_path)
         assert ui.w_analysis_fit_population.items == ["classical"]
