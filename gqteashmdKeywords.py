@@ -1,11 +1,11 @@
 """
-The keys of the gqteashmd 0.4.0 input file as one table (no Toga).
+The keys of the gqteashmd 0.5.0 input file as one table (no Toga).
 
 Spec: docs/superpowers/specs/2026-11-30-gqteashmd-input-builder-design.md (section 2.1). The window
 (gqteashmdInputBuilder) builds one control per entry and gqteashmdInput checks, writes and reads
 them, so a new gqteashmd key is one entry here. tests/test_gqteashmdKeywords.py and
 tests/test_gqteashmdSchema.py compare the table with itself and with an export of gqteashmd's own
-schema (tests/data/gqteashmd/schema_0.4.0.json, written by tools/export_gqteashmd_schema.py).
+schema (tests/data/gqteashmd/schema_0.5.0.json, written by tools/export_gqteashmd_schema.py).
 """
 from __future__ import annotations
 
@@ -13,13 +13,25 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, Tuple
 
-GQTEASHMD_VERSION = "0.4.0"
+GQTEASHMD_VERSION = "0.5.0"
 
 INT, FLOAT, STR, PATH, BOOL, CHOICE = "int", "float", "str", "path", "bool", "choice"
 GEOMETRY, STATES, STAGES, WINDOW = "geometry", "states", "stages", "window"
 
 STAGE_NAMES = ("prepare", "optimize", "frequencies", "sampling", "excitations", "selection",
                "dynamics", "analysis")
+# [geometry] (0.5.0): sub-tables bond, angle, dihedral, pyramid of name -> atom numbers (1-based);
+# not a table of fixed keys, so it is not in KEYS or TABLE_ORDER (gqteashmdInput writes it last)
+GEOMETRY_KINDS = ("bond", "angle", "dihedral", "pyramid")
+GEOMETRY_ATOMS = {"bond": 2, "angle": 3, "dihedral": 4, "pyramid": 4}
+GEOMETRY_NAME = r"[A-Za-z0-9_-]+"
+GEOMETRY_MEANING = {
+    "bond": "the distance of two atoms, in angstrom",
+    "angle": "the angle at the middle atom, 0 to 180 degrees",
+    "dihedral": "the signed torsion of four atoms in (-180, 180] degrees",
+    "pyramid": "the centre atom first, then its 3 neighbours: how far the centre sits out of "
+               "their plane, in degrees",
+}
 TABLE_ORDER = ("project", "molecule", "resources", "resources.stages", "execution", "workflow",
                "electronic", "electronic.casscf", "optimize", "frequencies", "sampling",
                "excitations", "selection", "dynamics", "analysis")

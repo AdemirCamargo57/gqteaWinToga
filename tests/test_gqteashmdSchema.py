@@ -1,6 +1,9 @@
-"""gqteashmdKeywords.KEYS against gqteashmd 0.4.0's own schema (tools/export_gqteashmd_schema.py).
+"""gqteashmdKeywords.KEYS against gqteashmd 0.5.0's own schema (tools/export_gqteashmd_schema.py).
 
-The export was taken from the gqteashmd 0.4.0 release wheel (2026-12-05).
+The export was taken from the gqteashmd 0.5.0 development environment's install (2026-12-06; the
+release environment's export is to be checked identical). The [geometry] table of 0.5.0 is four
+sub-tables of name -> atom numbers, not fixed keys, so it is compared on its own
+(test_the_geometry_table_is_four_dicts_of_atom_numbers); KEYS covers the other tables.
 """
 import json
 from pathlib import Path
@@ -22,7 +25,7 @@ OWN_DEFAULTS = {"project.name", "project.directory", "molecule.geometry", "resou
 
 def exported():
     return {f"{table}.{key}": entry for table, keys in EXPORT["tables"].items()
-            for key, entry in keys.items()}
+            if table != "geometry" for key, entry in keys.items()}
 
 
 def test_the_export_is_of_the_targeted_release():
@@ -72,3 +75,17 @@ def test_bounds_agree():
         if k.min_length is not None:
             ours["min_length"] = k.min_length
         assert ours == entry["bounds"], name
+
+
+def test_the_geometry_table_is_four_dicts_of_atom_numbers():
+    table = EXPORT["tables"]["geometry"]
+    assert list(table) == list(gk.GEOMETRY_KINDS)
+    for kind, entry in table.items():
+        assert entry["type"] == "dict[str, list[int]]" and not entry["required"], kind
+        assert entry["default"] == {} and entry["bounds"] == {}, kind
+    assert gk.GEOMETRY_ATOMS == {"bond": 2, "angle": 3, "dihedral": 4, "pyramid": 4}
+
+
+def test_geometry_is_not_a_table_of_fixed_keys():
+    assert "geometry" not in gk.TABLE_ORDER
+    assert not gk.table_keys("geometry")
