@@ -338,7 +338,7 @@ class TestTomlText:
 
     def test_the_header_and_comments(self):
         text = gi.toml_text(SHAPES["pause_after"], "p")
-        assert text.startswith("# gqteashmd 0.4.0 input written by the gqteaWinToga gqteashmd "
+        assert text.startswith("# gqteashmd 0.5.0 input written by the gqteaWinToga gqteashmd "
                                "Input Builder.")
         assert "dt_fs = 0.5" in text and "# time step" in text and text.endswith("\n")
 
@@ -375,11 +375,11 @@ class TestReopening:
                 "[dynamics]\ntmax_fs = 10\nhopping = 'tully'\ndt_fs = true\neselect_Eh = 0.1\n")
         back = gi.read_toml_text(text)
         problems = " | ".join(back.problems)
-        assert "[project] flavour is not a gqteashmd 0.4.0 key" in problems
-        assert "'colour' is not a gqteashmd 0.4.0 table" in problems
+        assert "[project] flavour is not a gqteashmd 0.5.0 key" in problems
+        assert "'colour' is not a gqteashmd 0.5.0 table" in problems
         assert "[dynamics] hopping = 'tully'" in problems and "(one of sharc, fssh, none)" in problems
         assert "[dynamics] dt_fs = True is not a valid float" in problems
-        assert "[dynamics] eselect_Eh is not a gqteashmd 0.4.0 key" in problems
+        assert "[dynamics] eselect_Eh is not a gqteashmd 0.5.0 key" in problems
         assert back.spec.value("dynamics.hopping") == "sharc"          # the default is kept
         assert back.spec.value("dynamics.tmax_fs") == "10.0" and back.spec.include_dynamics
 
@@ -504,7 +504,7 @@ class TestWsl:
         args = gi.validate_command("wsl.exe", "OracleLinux_9_5", gi.DEFAULT_COMMAND,
                                    r"C:\runs\my water\w.toml")
         assert args == ["wsl.exe", "-d", "OracleLinux_9_5", "--exec", "bash", "-lc",
-                        'conda activate gqteashmd-0.4.0 && gqteashmd validate "$1"', "_",
+                        'conda activate gqteashmd-0.5.0 && gqteashmd validate "$1"', "_",
                         "/mnt/c/runs/my water/w.toml"]
         assert gi.validate_command("wsl.exe", "", "gqteashmd", r"C:\w.toml") == [
             "wsl.exe", "--exec", "bash", "-lc", 'gqteashmd validate "$1"', "_", "/mnt/c/w.toml"]
@@ -542,15 +542,15 @@ class TestWsl:
         assert "check the 'gqteashmd command' field" in result.text
 
     @pytest.mark.parametrize("stderr", [
-        b"\nEnvironmentNameNotFound: Could not find conda environment: gqteashmd-0.4.0\n"
+        b"\nEnvironmentNameNotFound: Could not find conda environment: gqteashmd-0.5.0\n"
         b"You can list all discoverable environments with `conda info --envs`.\n",
-        b"Could not find conda environment: gqteashmd-0.4.0\n",
+        b"Could not find conda environment: gqteashmd-0.5.0\n",
     ])
     def test_a_missing_conda_environment_adds_a_hint_naming_it(self, stderr):
         run, _ = self.fake_run(1, stderr=stderr)
         result = gi.run_validate("Oracle", gi.DEFAULT_COMMAND, r"C:\w.toml", run=run, exe="wsl.exe")
         assert not result.ok
-        assert "The conda environment 'gqteashmd-0.4.0' was not found" in result.text
+        assert "The conda environment 'gqteashmd-0.5.0' was not found" in result.text
         assert "'gqteashmd command' field" in result.text
 
     def test_timeout_and_no_wsl(self, monkeypatch):
@@ -624,3 +624,229 @@ class TestRunLength:
         assert ("[dynamics] needs tmax_fs or n_steps (the length of each trajectory); the "
                 "default tmax_fs is used" in back.problems)
         assert gi.read_toml_text("[project]\nname = 'w'\n").problems == []
+
+
+GEOMETRY_WATER = (gi.GeometryCoordinate("bond", "OH1", "1 2"),
+                  gi.GeometryCoordinate("bond", "OH2", "1, 3"),
+                  gi.GeometryCoordinate("angle", "HOH", "2 1 3"))
+
+
+def water_geometry(*coordinates, **fields):
+    return gi.changed(shape("w", WATER_CIS), coordinates=tuple(coordinates), **fields)
+
+
+class TestGeometryStageName:
+    """The 0.5.0 pipeline ends ... dynamics, analysis, geometry."""
+
+    def test_the_stage_list_ends_with_geometry(self):
+        assert gk.STAGE_NAMES[-2:] == ("analysis", "geometry")
+
+    def test_geometry_is_accepted_for_pauses_and_overrides(self):
+        spec = gi.changed(shape("w", WATER_CIS), pause_after=("analysis", "geometry"),
+                          overrides=(gi.StageOverride("geometry", "", "2", ""),))
+        assert errors(spec) == []
+        data = tomllib.loads(gi.toml_text(spec, "w"))
+        assert data["workflow"]["pause_after"] == ["analysis", "geometry"]
+        assert data["resources"]["stages"]["geometry"] == {"threads_per_task": 2}
+        back = gi.read_toml_text(gi.toml_text(spec, "w"))
+        assert back.problems == [] and gi.comparable(back.spec) == gi.comparable(spec)
+
+    def test_an_unknown_stage_is_still_refused(self):
+        spec = gi.changed(shape("w", WATER_CIS), pause_after=("geometri",))
+        assert "workflow.pause_after: 'geometri' is not a stage" in errors(spec)
+
+
+class TestGeometryReview:
+    def test_the_per_kind_comments_are_pinned(self):
+        assert gk.GEOMETRY_MEANING == {
+            "bond": "the distance of two atoms, in angstrom",
+            "angle": "the angle at the middle atom, 0 to 180 degrees",
+            "dihedral": "the signed torsion of four atoms in (-180, 180] degrees",
+            "pyramid": "centre atom first, then its 3 neighbours: the angle of the bond to the "
+                       "first neighbour with the plane of the centre and the other two, signed, "
+                       "in degrees"}
+        text = gi.toml_text(water_geometry(gi.GeometryCoordinate("bond", "B", "1 2"),
+                                           gi.GeometryCoordinate("pyramid", "P", "1 2 3 2")), "w")
+        assert f"bond.B = [1, 2]".ljust(40) + "  # " + gk.GEOMETRY_MEANING["bond"] in text
+        assert gk.GEOMETRY_MEANING["pyramid"] in text
+
+    @pytest.mark.parametrize("table", ["[geometry.bond]\n", "[geometry]\nbond = {}\n",
+                                       "[geometry]\n[geometry.angle]\n[geometry.bond]\n"])
+    def test_empty_tables_read_with_the_empty_problem(self, table):
+        back = gi.read_toml_text("[dynamics]\ntmax_fs = 10\n" + table)
+        assert back.spec.coordinates == ()
+        assert ("[geometry] lists no coordinate, which gqteashmd refuses; it is left out"
+                in back.problems)
+
+    def test_an_empty_atom_list_is_kept_for_the_check(self):
+        back = gi.read_toml_text("[dynamics]\ntmax_fs = 10\n[geometry]\nbond.CC = []\n")
+        assert back.problems == []
+        assert back.spec.coordinates == (gi.GeometryCoordinate("bond", "CC", ""),)
+        spec = gi.changed(shape("w", WATER_CIS), coordinates=back.spec.coordinates)
+        assert "geometry.bond.CC needs 2 atom numbers, got 0" in errors(spec)
+        assert tomllib.loads(gi.toml_text(spec, "w"))["geometry"]["bond"]["CC"] == []
+
+    def test_a_quoted_name_round_trips(self):
+        spec = water_geometry(gi.GeometryCoordinate("bond", "O H.1", "1 2"))
+        text = gi.toml_text(spec, "w")
+        assert 'bond."O H.1" = [1, 2]' in text
+        back = gi.read_toml_text(text)
+        assert back.problems == [] and back.spec.coordinates == spec.coordinates
+        assert gi.comparable(back.spec) == gi.comparable(spec)
+        assert gi.toml_text(back.spec, "w") == text
+        assert ("geometry.bond.O H.1: the name may contain only letters, digits, _ and -"
+                in errors(spec))
+
+
+class TestGeometryTable:
+    """[geometry] (gqteashmd 0.5.0): named bonds, angles, dihedrals and pyramids by atom number."""
+
+    def test_no_rows_is_no_table(self):
+        spec = shape("w", WATER_CIS)
+        assert spec.coordinates == () and "[geometry]" not in gi.toml_text(spec, "w")
+        assert errors(spec) == []
+
+    def test_a_valid_table_passes_the_checks(self):
+        assert errors(water_geometry(*GEOMETRY_WATER)) == []
+
+    @pytest.mark.parametrize("coordinate, message", [
+        (("bond", "CC", "1 2 3"), "geometry.bond.CC needs 2 atom numbers, got 3"),
+        (("angle", "A", "1 2"), "geometry.angle.A needs 3 atom numbers, got 2"),
+        (("dihedral", "D", "1 2 3"), "geometry.dihedral.D needs 4 atom numbers, got 3"),
+        (("pyramid", "P", "1 2 3 4 5"), "geometry.pyramid.P needs 4 atom numbers, got 5"),
+        (("bond", "B", "0 2"), "geometry.bond.B: atom numbers start at 1 (got [0, 2])"),
+        (("bond", "B", "-1 2"), "geometry.bond.B: atom numbers start at 1 (got [-1, 2])"),
+        (("angle", "A", "1 2 1"), "geometry.angle.A: an atom appears twice ([1, 2, 1])"),
+        (("bond", "a b", "1 2"),
+         "geometry.bond.a b: the name may contain only letters, digits, _ and -"),
+        (("bond", "a.b", "1 2"),
+         "geometry.bond.a.b: the name may contain only letters, digits, _ and -"),
+        (("bond", "", "1 2"), "geometry.bond.: the name may contain only letters, digits, _ and -"),
+        (("bond", "B", "1 4"), "geometry.bond.B: atom 4 does not exist; water.xyz has 3 atoms"),
+    ])
+    def test_each_rule_with_gqteashmds_wording(self, coordinate, message):
+        spec = water_geometry(gi.GeometryCoordinate(*coordinate))
+        spec = gi.changed(spec, molecule=gi.Molecule(WATER.atoms, "water.xyz"))
+        assert message in errors(spec)
+
+    def test_the_atom_bound_names_the_loaded_file(self):
+        spec = water_geometry(gi.GeometryCoordinate("bond", "B", "1 9"))
+        assert ("geometry.bond.B: atom 9 does not exist; water.xyz has 3 atoms"
+                in errors(spec))
+
+    def test_the_first_missing_atom_is_named(self):
+        spec = water_geometry(gi.GeometryCoordinate("angle", "A", "7 1 5"))
+        assert "geometry.angle.A: atom 7 does not exist; water.xyz has 3 atoms" in errors(spec)
+
+    def test_several_problems_at_once(self):
+        spec = water_geometry(gi.GeometryCoordinate("bond", "B", "1 1 2"),
+                              gi.GeometryCoordinate("angle", "x y", "0 1 2"))
+        found = errors(spec)
+        for message in ("geometry.bond.B needs 2 atom numbers, got 3",
+                        "geometry.bond.B: an atom appears twice ([1, 1, 2])",
+                        "geometry.angle.x y: the name may contain only letters, digits, _ and -",
+                        "geometry.angle.x y: atom numbers start at 1 (got [0, 1, 2])"):
+            assert message in found
+
+    def test_a_table_without_dynamics(self):
+        spec = water_geometry(*GEOMETRY_WATER, include_dynamics=False)
+        assert ("[geometry] needs a [dynamics] table: the geometry analysis reads the "
+                "trajectories") in errors(spec)
+
+    def test_a_repeated_name_within_a_kind(self):
+        spec = water_geometry(gi.GeometryCoordinate("bond", "OH", "1 2"),
+                              gi.GeometryCoordinate("bond", "OH", "1 3"))
+        assert "geometry.bond.OH appears twice in [geometry.bond]" in errors(spec)
+
+    def test_the_same_name_in_two_kinds_is_fine(self):
+        spec = water_geometry(gi.GeometryCoordinate("bond", "X", "1 2"),
+                              gi.GeometryCoordinate("angle", "X", "2 1 3"))
+        assert errors(spec) == []
+
+    def test_blank_rows_are_ignored(self):
+        spec = water_geometry(gi.GeometryCoordinate("bond", "", ""), *GEOMETRY_WATER)
+        assert errors(spec) == [] and gi.toml_text(spec, "w").count("bond.") == 2
+
+    def test_atoms_accept_blanks_and_commas(self):
+        rows, parse_errors = gi.parse_geometry(water_geometry(
+            gi.GeometryCoordinate("angle", "A", " 2,1 , 3 "),
+            gi.GeometryCoordinate("bond", "B", "1,2")))
+        assert parse_errors == [] and rows == [("angle", "A", [2, 1, 3]), ("bond", "B", [1, 2])]
+
+    @pytest.mark.parametrize("text", ["1 x", "1.5 2", "1 2 three"])
+    def test_atoms_that_are_not_integers(self, text):
+        spec = water_geometry(gi.GeometryCoordinate("bond", "B", text))
+        assert any(e.startswith("geometry.bond.B: atom numbers must be integers (got '")
+                   for e in errors(spec))
+        with pytest.raises(ValueError, match="atom numbers must be integers"):
+            gi.toml_text(spec, "w")
+
+    def test_an_unknown_kind(self):
+        spec = water_geometry(gi.GeometryCoordinate("torsion", "T", "1 2 3 4"))
+        assert any("'torsion' is not a coordinate kind" in e for e in errors(spec))
+
+    def test_the_text_follows_gqteashmds_column_order(self):
+        spec = water_geometry(gi.GeometryCoordinate("pyramid", "P", "1 2 3 3"),
+                              gi.GeometryCoordinate("angle", "HOH", "2 1 3"),
+                              gi.GeometryCoordinate("bond", "B2", "1 3"),
+                              gi.GeometryCoordinate("dihedral", "D", "2 1 3 2"),
+                              gi.GeometryCoordinate("bond", "B1", "1 2"))
+        text = gi.toml_text(spec, "w")
+        lines = text[text.index("[geometry]"):].splitlines()
+        assert [l.split()[0] for l in lines[1:] if l.strip()] == [
+            "bond.B2", "bond.B1", "angle.HOH", "dihedral.D", "pyramid.P"]
+        assert text.index("[analysis]") < text.index("[geometry]")
+        assert all("#" in l for l in lines[1:] if l.strip())
+
+    def test_the_written_table(self):
+        data = tomllib.loads(gi.toml_text(water_geometry(*GEOMETRY_WATER), "w"))
+        assert data["geometry"] == {"bond": {"OH1": [1, 2], "OH2": [1, 3]},
+                                    "angle": {"HOH": [2, 1, 3]}}
+
+    def test_a_repeated_name_still_gives_valid_toml(self):
+        spec = water_geometry(gi.GeometryCoordinate("bond", "OH", "1 2"),
+                              gi.GeometryCoordinate("bond", "OH", "1 3"))
+        assert tomllib.loads(gi.toml_text(spec, "w"))["geometry"]["bond"] == {"OH": [1, 2]}
+
+    def test_it_reads_back_and_the_round_trip_is_stable(self):
+        spec = water_geometry(*GEOMETRY_WATER)
+        text = gi.toml_text(spec, "w")
+        back = gi.read_toml_text(text)
+        assert back.problems == []
+        assert back.spec.coordinates == (gi.GeometryCoordinate("bond", "OH1", "1 2"),
+                                         gi.GeometryCoordinate("bond", "OH2", "1 3"),
+                                         gi.GeometryCoordinate("angle", "HOH", "2 1 3"))
+        assert gi.comparable(back.spec) == gi.comparable(spec)
+        assert gi.toml_text(back.spec, "w") == text
+
+    def test_comparable_ignores_blank_rows_and_separators(self):
+        a = water_geometry(gi.GeometryCoordinate("bond", "B", "1,2"))
+        b = water_geometry(gi.GeometryCoordinate("bond", "B", "1 2"),
+                           gi.GeometryCoordinate("angle", "", ""))
+        assert gi.comparable(a) == gi.comparable(b)
+
+    def test_unknown_keys_and_bad_entries_are_problems(self):
+        text = gi.toml_text(shape("w", WATER_CIS), "w") + (
+            "\n[geometry]\nbond.CC = [1, 2]\nbond.X = [1, 'a']\nbond.Y = [1.5, 2]\n"
+            "bond.Z = 7\ntorsion.T = [1, 2, 3, 4]\nangle.A = [2, 1, 3]\n")
+        back = gi.read_toml_text(text)
+        problems = " | ".join(back.problems)
+        assert "[geometry] torsion is not a gqteashmd 0.5.0 key" in problems
+        assert "[geometry.bond] X = [1, 'a'] is not a list of integers; it is left out" in problems
+        assert "[geometry.bond] Y = [1.5, 2] is not a list of integers; it is left out" in problems
+        assert "[geometry.bond] Z = 7 is not a list of integers; it is left out" in problems
+        assert [c.name for c in back.spec.coordinates] == ["CC", "A"]
+
+    def test_a_kind_that_is_not_a_table(self):
+        back = gi.read_toml_text("[dynamics]\ntmax_fs = 10\n[geometry]\nbond = 3\n")
+        assert "[geometry] bond is not a table of coordinates; it is left out" in back.problems
+
+    def test_an_empty_table_reads_as_no_rows_with_a_problem(self):
+        back = gi.read_toml_text("[dynamics]\ntmax_fs = 10\n[geometry]\n")
+        assert back.spec.coordinates == ()
+        assert ("[geometry] lists no coordinate, which gqteashmd refuses; it is left out"
+                in back.problems)
+
+    def test_read_rows_with_a_table_but_no_dynamics_reads_for_the_check(self):
+        back = gi.read_toml_text("[geometry]\nbond.CC = [1, 2]\n")
+        assert not back.spec.include_dynamics and len(back.spec.coordinates) == 1

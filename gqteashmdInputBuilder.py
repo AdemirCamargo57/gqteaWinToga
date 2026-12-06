@@ -52,6 +52,15 @@ DEFAULT_NAME = gk.BY_NAME["project.name"].default
 FALLBACK_NAME = "molecule"      # a geometry file name with no ASCII letter or digit
 RUNS_DIR = "~/gqteashmd-runs/"
 MAX_STATE_SWITCHES = 30
+GEOMETRY_HINT = (
+    "Atom numbers are 1-based, in the order of the geometry file; separate them by blanks or "
+    "commas. bond: 2 atoms, the distance (angstrom). angle: 3 atoms, the angle at the middle atom "
+    "(degrees). dihedral: 4 atoms, the signed torsion in (-180, 180] degrees. pyramid: the centre "
+    "atom, then its 3 neighbours; the angle of the bond to the first neighbour with the plane of "
+    "the centre and the other two. "
+    "The averages of dihedrals and pyramids use the absolute value. No rows = no [geometry] "
+    "table. [geometry] needs the [dynamics] table: with Dynamics off the rows stay editable so you "
+    "can remove them, and the checks report them as an error.")
 TRIPLET_NOTE = ("With triplets, gqteashmd's dynamics needs coupling = overlap, "
                 "gradient_transformation = none, hopping sharc or none and ekin_correction = "
                 "parallel_vel (PySCF 2.14 gives no couplings between two triplets); the other "
@@ -112,6 +121,7 @@ class GqteashmdInputBuilderUI:
         self._extra_states: Dict[str, List[str]] = {name: [] for name in STATE_LISTS}
         self._extra_pause: List[str] = []
         self.override_rows: List[SimpleNamespace] = []
+        self.geometry_rows: List[SimpleNamespace] = []
         self._syncing = False
         self._last_name = DEFAULT_NAME
 
@@ -162,6 +172,18 @@ class GqteashmdInputBuilderUI:
         row.box = self._row(row.stage, self._label(" parallel tasks:", 110), row.max_parallel_tasks,
                             self._label(" threads:", 70), row.threads_per_task,
                             self._label(" memory MB:", 90), row.memory_mb_per_task)
+        return row
+
+    def _new_geometry_row(self):
+        row = SimpleNamespace(
+            kind=toga.Selection(items=list(gk.GEOMETRY_KINDS), style=Pack(width=110),
+                                on_change=self.on_field_change),
+            name=toga.TextInput(placeholder="name", style=Pack(width=150),
+                                on_change=self.on_field_change),
+            atoms=toga.TextInput(placeholder="atom numbers, e.g. 3 1 2 5",
+                                 style=Pack(flex=1), on_change=self.on_field_change))
+        row.box = self._row(row.kind, self._label(" name:", 60), row.name,
+                            self._label(" atoms:", 60), row.atoms)
         return row
 
     # --- layout -------------------------------------------------------------
@@ -232,6 +254,8 @@ class GqteashmdInputBuilderUI:
                 row = self._rows_for(k, f"{k.name}:" if k.advanced else f"{k.key}:")
                 if row is not None:
                     (advanced if k.advanced else common).append(row)
+        if tables[0] == "analysis":
+            common += self._geometry_section()
         if tables[0] == "project":
             advanced += self._overrides_section() + self._wsl_section()
         return self._panel(*common, *([self._heading("Advanced")] + advanced if advanced else []))
@@ -244,6 +268,15 @@ class GqteashmdInputBuilderUI:
                                         style=Pack(width=110, margin_left=6)))
         return [self._heading("[resources.stages.<stage>] overrides"),
                 self._hint("Blank fields use the [resources] values."), self.overrides_box, buttons]
+
+    def _geometry_section(self):
+        self.geometry_box = toga.Box(style=Pack(direction=COLUMN))
+        buttons = self._row(toga.Button("Add row", on_press=self.add_geometry_row,
+                                        style=Pack(width=100)),
+                            toga.Button("Remove row", on_press=self.remove_geometry_row,
+                                        style=Pack(width=110, margin_left=6)))
+        return [self._heading("[geometry] coordinates (geometry analysis)"),
+                self._hint(GEOMETRY_HINT), self.geometry_box, buttons]
 
     def _wsl_section(self):
         distributions = [gi.DEFAULT_DISTRIBUTION] + gi.list_distributions()
@@ -341,6 +374,16 @@ class GqteashmdInputBuilderUI:
             self.override_rows.append(row)
             self.overrides_box.add(row.box)
 
+    def _set_geometry_rows(self, coordinates: Sequence[gi.GeometryCoordinate]) -> None:
+        self.geometry_box.clear()
+        self.geometry_rows = []
+        for coordinate in coordinates:
+            row = self._new_geometry_row()
+            for key in ("kind", "name", "atoms"):
+                _assign(getattr(row, key), "value", getattr(coordinate, key))
+            self.geometry_rows.append(row)
+            self.geometry_box.add(row.box)
+
     def collect(self) -> gi.GqteashmdJobSpec:
         values = {}
         for name, (attr, _) in WIDGETS.items():
@@ -362,7 +405,11 @@ class GqteashmdInputBuilderUI:
             window=((self.window_low_input.value or "").strip(),
                     (self.window_high_input.value or "").strip()),
             overrides=overrides, include_dynamics=bool(self.dynamics_switch.value),
-            molecule=self.molecule, run_length=self._run_length())
+            molecule=self.molecule, run_length=self._run_length(),
+            coordinates=tuple(gi.GeometryCoordinate(row.kind.value or "bond",
+                                                    (row.name.value or "").strip(),
+                                                    (row.atoms.value or "").strip())
+                              for row in self.geometry_rows))
 
     def _run_length(self) -> str:
         """The run length the choice names ("time" when unset)."""
@@ -395,6 +442,7 @@ class GqteashmdInputBuilderUI:
             _assign(self.window_low_input, "value", spec.window[0])
             _assign(self.window_high_input, "value", spec.window[1])
             self._set_override_rows(spec.overrides)
+            self._set_geometry_rows(spec.coordinates)
             _assign(self.dynamics_switch, "value", spec.include_dynamics)
             _assign(self.run_length_selection, "value", RUN_LENGTH_LABELS[spec.run_length])
             self.molecule = spec.molecule
@@ -547,6 +595,19 @@ class GqteashmdInputBuilderUI:
         if self.override_rows:
             row = self.override_rows.pop()
             self.overrides_box.remove(row.box)
+        self.refresh()
+
+    # --- [geometry] coordinates ---------------------------------------------------
+    def add_geometry_row(self, widget):
+        row = self._new_geometry_row()
+        self.geometry_rows.append(row)
+        self.geometry_box.add(row.box)
+        self.refresh()
+
+    def remove_geometry_row(self, widget):
+        if self.geometry_rows:
+            row = self.geometry_rows.pop()
+            self.geometry_box.remove(row.box)
         self.refresh()
 
     # --- files ------------------------------------------------------------------

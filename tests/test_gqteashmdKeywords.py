@@ -75,4 +75,4 @@ def test_the_run_length_is_tmax_fs_or_n_steps():
     names = [k.name for k in gk.table_keys("dynamics")]
     assert names.index("dynamics.n_steps") == names.index("dynamics.tmax_fs") + 1
     assert "gqteashmd 0.4.0" in steps.comment
-    assert gk.GQTEASHMD_VERSION == "0.4.0"
+    assert gk.GQTEASHMD_VERSION == "0.5.0"

@@ -43,13 +43,15 @@ def make_ui(tmp_path):
         setattr(ui, attr, stub(value=""))
     for attr in gb.CONTROL_ATTRIBUTES:
         setattr(ui, attr, stub(current_tab=0))
-    for attr in ("states_box", "fit_states_box", "overrides_box", "casscf_slot"):
+    for attr in ("states_box", "fit_states_box", "overrides_box", "geometry_box", "casscf_slot"):
         setattr(ui, attr, StubBox())
     ui.pause_switches = {s: stub(text=s, value=False) for s in gk.STAGE_NAMES}
     ui._new_switch = lambda text: stub(text=text, value=False)
     ui._new_override_row = lambda: SimpleNamespace(
         box=stub(), stage=stub(value="prepare"), max_parallel_tasks=stub(value=""),
         threads_per_task=stub(value=""), memory_mb_per_task=stub(value=""))
+    ui._new_geometry_row = lambda: SimpleNamespace(
+        box=stub(), kind=stub(value="bond"), name=stub(value=""), atoms=stub(value=""))
     ui.dialogs, ui.answers = [], []
 
     async def record(title, message):
@@ -229,6 +231,98 @@ class TestControls:
         assert ui.collect().overrides == () and ui.overrides_box.children == []
 
 
+class TestGeometryRows:
+    """The Analysis tab's [geometry] rows (kind, name, atoms), built like the stage overrides."""
+
+    def fill(self, ui, kind, name, atoms):
+        ui.add_geometry_row(None)
+        row = ui.geometry_rows[-1]
+        row.kind.value, row.name.value, row.atoms.value = kind, name, atoms
+        ui.on_field_change(row.atoms)
+
+    def test_no_rows_by_default(self, tmp_path):
+        ui = make_ui(tmp_path)
+        assert ui.collect().coordinates == () and ui.geometry_rows == []
+        assert "[geometry]" not in gi.toml_text(ui.collect(), "w")
+
+    def test_add_and_remove_rows(self, tmp_path):
+        ui = make_ui(tmp_path)
+        self.fill(ui, "bond", "OH1", "1 2")
+        self.fill(ui, "angle", "HOH", "2, 1, 3")
+        assert ui.collect().coordinates == (gi.GeometryCoordinate("bond", "OH1", "1 2"),
+                                            gi.GeometryCoordinate("angle", "HOH", "2, 1, 3"))
+        assert len(ui.geometry_box.children) == 2
+        ui.remove_geometry_row(None)
+        assert ui.collect().coordinates == (gi.GeometryCoordinate("bond", "OH1", "1 2"),)
+        ui.remove_geometry_row(None)
+        ui.remove_geometry_row(None)             # nothing left: no error
+        assert ui.collect().coordinates == () and ui.geometry_box.children == []
+
+    def test_a_row_with_a_problem_shows_in_the_status(self, tmp_path):
+        ui = make_ui(tmp_path)
+        ui.molecule = WATER
+        self.fill(ui, "bond", "B", "1 9")
+        assert "problem" in ui.status_label.text
+        assert any("atom 9 does not exist" in e
+                   for e in gi.check(ui.collect(), machine=(None, None)).errors)
+        ui.geometry_rows[0].atoms.value = "1 2"
+        ui.on_field_change(ui.geometry_rows[0].atoms)
+        assert ui.status_label.text == "Ready to save."
+
+    def test_load_puts_the_rows_into_the_window(self, tmp_path):
+        ui = make_ui(tmp_path)
+        spec = gi.changed(SHAPES["water_geometry"])
+        ui.load(spec)
+        assert [(r.kind.value, r.name.value, r.atoms.value) for r in ui.geometry_rows] == [
+            (c.kind, c.name, c.atoms) for c in spec.coordinates]
+        assert len(ui.geometry_box.children) == len(spec.coordinates)
+        ui.load(gi.defaults(cores=8))
+        assert ui.geometry_rows == [] and ui.geometry_box.children == []
+
+    def test_open_then_save_gives_the_same_file(self, tmp_path):
+        ui = make_ui(tmp_path)
+        ui.load(SHAPES["water_geometry"])
+        ui.stem_input.value = "water"
+        toml_path, _, text = gi.write_files(ui.collect(), tmp_path, "water")
+        again = make_ui(tmp_path)
+        again.apply_input_file(toml_path)
+        assert [(r.kind.value, r.name.value, r.atoms.value) for r in again.geometry_rows] == [
+            ("bond", "OH1", "1 2"), ("bond", "OH2", "1 3"), ("angle", "HOH", "2 1 3")]
+        assert gi.toml_text(again.collect(), "water") == text
+
+    def test_a_geometry_table_without_dynamics_is_flagged(self, tmp_path):
+        ui = make_ui(tmp_path)
+        ui.molecule = WATER
+        self.fill(ui, "bond", "B", "1 2")
+        change(ui, "dynamics_switch", False)
+        assert any("needs a [dynamics] table" in e
+                   for e in gi.check(ui.collect(), machine=(None, None)).errors)
+        assert "problem" in ui.status_label.text
+
+
+class TestGeometryWithoutDynamics:
+    def test_rows_stay_editable_and_nothing_is_disabled(self, tmp_path):
+        ui = make_ui(tmp_path)
+        ui.molecule = WATER
+        ui.add_geometry_row(None)
+        ui.geometry_rows[0].atoms.value = "1 2"
+        change(ui, "dynamics_switch", False)
+        row = ui.geometry_rows[0]
+        assert row.kind.enabled and row.name.enabled and row.atoms.enabled
+        ui.remove_geometry_row(None)                       # removing still works
+        assert ui.geometry_rows == [] and ui.geometry_box.children == []
+        assert "[geometry] needs the [dynamics] table" in gb.GEOMETRY_HINT
+        assert "stay editable" in gb.GEOMETRY_HINT
+
+    def test_a_geometry_error_never_gets_the_disabled_hint(self):
+        spec = gi.changed(gi.defaults(cores=8), molecule=WATER, include_dynamics=False,
+                          coordinates=(gi.GeometryCoordinate("bond", "B", "1 2"),))
+        errors = gi.check(spec, machine=(None, None)).errors
+        assert any("[geometry] needs a [dynamics] table" in e for e in errors)
+        text = gb.GqteashmdInputBuilderUI._error_lines(spec, errors)
+        assert gb.DISABLED_HINT not in text and "[geometry] needs a [dynamics] table" in text
+
+
 class TestFilesAndActions:
     def test_apply_geometry_fills_name_folder_and_charge(self, tmp_path):
         ui = make_ui(tmp_path)
@@ -278,7 +372,7 @@ class TestFilesAndActions:
         ui = make_ui(tmp_path)
         ui.load(SHAPES["pause_after"])
         asyncio.run(ui.preview(None))
-        assert ui.preview_output.value.startswith("# gqteashmd 0.4.0 input")
+        assert ui.preview_output.value.startswith("# gqteashmd 0.5.0 input")
         assert ui.tabs.current_tab == gb.PREVIEW_TAB and not ui.dialogs
 
     def test_save_writes_both_files_and_says_what_next(self, tmp_path):
@@ -515,11 +609,20 @@ def test_the_help_text_names_the_buttons_and_the_rules():
         assert phrase in text, phrase
 
 
+def test_the_help_text_explains_the_geometry_rows():
+    from help import HelpGqteaWin
+    text = " ".join(HelpGqteaWin.help_gqteashmd_input.split())
+    for phrase in ("Geometry analysis (Analysis tab)", "[geometry]", "bond", "angle", "dihedral",
+                   "pyramid", "Atom numbers are 1-based", "absolute value",
+                   "needs gqteashmd 0.5.0", "Add row"):
+        assert phrase in text, phrase
+
+
 def test_the_help_text_explains_the_dynamics_switch_and_the_wsl_fields():
     from help import HelpGqteaWin
     text = " ".join(HelpGqteaWin.help_gqteashmd_input.split())
     for phrase in ("Include the [dynamics] table", "no [dynamics] table is written",
-                   "WSL distribution", "gqteashmd command", "gqteashmd-0.4.0",
+                   "WSL distribution", "gqteashmd command", "gqteashmd-0.5.0",
                    "the checks catch the rest", "total_cores and total_memory_mb"):
         assert phrase in text, phrase
     assert "offers only the combinations" not in text

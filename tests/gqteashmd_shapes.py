@@ -1,6 +1,6 @@
 """Job shapes for the gqteashmd Input Builder tests and tools/check_gqteashmd_inputs.py.
 
-SHAPES are valid inputs (the builder's checks pass and gqteashmd 0.4.0 must accept them),
+SHAPES are valid inputs (the builder's checks pass and gqteashmd 0.5.0 must accept them),
 NEGATIVES break one rule each (name, spec, a fragment that both the builder's message and
 gqteashmd's must contain), RUNS are small inputs that tools/check_gqteashmd_inputs.py --runs runs
 through `gqteashmd run`.
@@ -86,6 +86,12 @@ SHAPES = {
         "dynamics.edc_convention": "granucci_persico", "dynamics.substep_interpolation": "endpoint",
         "dynamics.gradient_transformation": "none", "analysis.estimator": "complete",
         "analysis.fit_population": "quantum", "analysis.exclude_energy_jumps": "true"}),
+    "water_geometry": shape("water_geometry", WATER_CIS, coordinates=(
+        gi.GeometryCoordinate("bond", "OH1", "1 2"), gi.GeometryCoordinate("bond", "OH2", "1 3"),
+        gi.GeometryCoordinate("angle", "HOH", "2 1 3"))),
+    "pause_before_geometry": shape("pause_before_geometry", WATER_CIS, pause_after=("analysis",),
+                                   overrides=(gi.StageOverride("geometry", "", "1", ""),),
+                                   coordinates=(gi.GeometryCoordinate("bond", "OH1", "1 2"),)),
     "analysis_disabled": shape("analysis_disabled", {**WATER_CIS, "analysis.enabled": "false"}),
     "water_cis_n_steps": shape("water_cis_n_steps", {
         **WATER_CIS, "sampling.n_samples": "20", "selection.n_trajectories": "5",
@@ -140,6 +146,19 @@ NEGATIVES = (
     ("n_bootstrap", gi.changed(_NEG, {"analysis.n_bootstrap": "50"}), "n_bootstrap"),
     ("window_order", gi.changed(_NEG, window=("6.0", "4.0")), "energy_window_eV"),
     ("name_pattern", gi.changed(_NEG, {"project.name": "my molecule"}), "project.name"),
+    ("geometry_atom_count", gi.changed(_NEG, coordinates=(
+        gi.GeometryCoordinate("bond", "CC", "1 2 3"),)), "needs 2 atom numbers, got 3"),
+    ("geometry_atom_zero", gi.changed(_NEG, coordinates=(
+        gi.GeometryCoordinate("bond", "CC", "0 2"),)), "atom numbers start at 1"),
+    ("geometry_repeated_atom", gi.changed(_NEG, coordinates=(
+        gi.GeometryCoordinate("angle", "HOH", "2 1 2"),)), "an atom appears twice"),
+    ("geometry_bad_name", gi.changed(_NEG, coordinates=(
+        gi.GeometryCoordinate("bond", "O H", "1 2"),)), "the name may contain only"),
+    ("geometry_atom_beyond", gi.changed(_NEG, coordinates=(
+        gi.GeometryCoordinate("bond", "OX", "1 4"),)), "atom 4 does not exist"),
+    ("geometry_without_dynamics", gi.changed(_NEG, coordinates=(
+        gi.GeometryCoordinate("bond", "OH", "1 2"),), include_dynamics=False),
+     "[geometry] needs a [dynamics] table"),
     ("n_steps_one", gi.changed(_NEG, {"dynamics.n_steps": "1"}, run_length="steps"),
      "n_steps"),
 )

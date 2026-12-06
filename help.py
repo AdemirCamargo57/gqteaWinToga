@@ -2598,7 +2598,7 @@ and Excitation tabs).
     help_gqteashmd_input = """GQTEASHMD INPUT BUILDER
 
 Writes the input file of gqteashmd, the group's surface-hopping molecular dynamics program
-(gqteashmd 0.4.0, Linux/WSL), and checks that gqteashmd will accept it.
+(gqteashmd 0.5.0, Linux/WSL), and checks that gqteashmd will accept it.
 
 1. Load geometry...: any structure file the app reads (.xyz, a Gaussian input or output, .fchk,
    .pdb, .mol, .sdf). Its charge is taken when the file gives one. gqteashmd takes closed-shell
@@ -2626,10 +2626,23 @@ takes exactly one) and only its field can be edited. n_steps needs gqteashmd 0.4
 0.3.0 and earlier refuse it, so keep the total time for them. Open input... selects the choice
 from the key the file holds.
 
+Geometry analysis (Analysis tab): each row names one internal coordinate for the geometry stage,
+which computes it from every trajectory (needs gqteashmd 0.5.0 and the [dynamics] table). Choose a
+kind, type a name (letters, digits, _ and -; the column is <kind>.<name>) and the atom numbers.
+Atom numbers are 1-based, in the order of the geometry file, separated by blanks or commas.
+  bond      2 atoms: the distance, in angstrom.
+  angle     3 atoms: the angle at the middle atom, 0 to 180 degrees.
+  dihedral  4 atoms: the signed torsion, in (-180, 180] degrees.
+  pyramid   4 atoms, the centre atom first and then its 3 neighbours: the angle of the bond to
+            the first neighbour with the plane of the centre and the other two, in degrees.
+The averages of dihedrals and pyramids use the absolute value. Add row and Remove row change the
+list; no rows means no [geometry] table (the default). The checks report a wrong atom count, an
+atom below 1, a repeated atom, a bad or repeated name and an atom beyond the loaded geometry.
+
 Validate's fields (Advanced box of the first tab): WSL distribution chooses the WSL
 distribution that has gqteashmd; gqteashmd command is typed in WSL before 'validate <file>'.
-The default command activates the conda environment gqteashmd-0.4.0
-(conda activate gqteashmd-0.4.0 && gqteashmd): edit it to match your install.
+The default command activates the conda environment gqteashmd-0.5.0
+(conda activate gqteashmd-0.5.0 && gqteashmd): edit it to match your install.
 
 Open input... reads an existing gqteashmd .toml back into the form; keys it does not know and
 invalid values are listed, never dropped silently.

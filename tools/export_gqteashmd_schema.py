@@ -3,8 +3,8 @@
 Never run by the suite. Run it in WSL, with the gqteashmd release the builder targets, from
 venv/src (paths as WSL sees them):
 
-    ~/release_check/0.4.0/env/bin/python tools/export_gqteashmd_schema.py \
-        tests/data/gqteashmd/schema_0.4.0.json
+    ~/release_check/0.5.0/env/bin/python tools/export_gqteashmd_schema.py \
+        tests/data/gqteashmd/schema_0.5.0.json
 
 It writes every table, key, type, default, choices and bounds of gqteashmd's pydantic models;
 tests/test_gqteashmdSchema.py then requires gqteashmdKeywords.KEYS to agree with it.
@@ -35,6 +35,7 @@ TABLES = {
     "selection": (s.SelectionSection, ()),
     "dynamics": (s.DynamicsStageSection, ()),
     "analysis": (s.AnalysisSection, ()),
+    "geometry": (s.GeometrySection, ()),      # 0.5.0: four sub-tables of name -> atom numbers
 }
 BOUND_NAMES = ("ge", "gt", "le", "lt", "min_length", "pattern")
 
@@ -52,6 +53,8 @@ def describe_type(annotation):
         return simple[annotation], None
     if origin is list:
         return "list[str]", None
+    if origin is dict:
+        return "dict[str, list[int]]", None
     if origin is tuple:
         return "tuple[float, float]", None
     raise TypeError(f"unexpected annotation {annotation!r}")
