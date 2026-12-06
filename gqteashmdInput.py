@@ -3,7 +3,7 @@ The gqteashmd Input Builder's logic (no Toga): the job spec, gqteashmd's rules, 
 reading a .toml back, the geometry file and the optional `gqteashmd validate` through WSL.
 
 Spec: docs/superpowers/specs/2026-11-30-gqteashmd-input-builder-design.md (sections 3 and 4).
-The rules are ported from gqteashmd 0.4.0 (src/gqteashmd/config/schema.py and the stages'
+The rules are ported from gqteashmd 0.5.0 (src/gqteashmd/config/schema.py and the stages'
 check_config); the messages use its key names and wording. tools/check_gqteashmd_inputs.py runs
 generated files through the real program.
 """
@@ -79,11 +79,20 @@ class StageOverride:
         return getattr(self, key)
 
 
+@dataclass(frozen=True)
+class GeometryCoordinate:
+    """One [geometry] row: a kind (bond, angle, dihedral, pyramid), a name and the atom numbers
+    as typed (1-based, separated by blanks and/or commas)."""
+    kind: str = "bond"
+    name: str = ""
+    atoms: str = ""
+
+
 @dataclass
 class GqteashmdJobSpec:
     """The form as text: ``values`` maps every scalar KeySpec.name to its text; the rest are the
-    lists, the energy window, the stage overrides, the [dynamics] switch, the run length (one of
-    RUN_LENGTHS) and the molecule."""
+    lists, the energy window, the stage overrides, the [geometry] coordinates, the [dynamics]
+    switch, the run length (one of RUN_LENGTHS) and the molecule."""
     values: Dict[str, str]
     states: Tuple[str, ...] = ()
     fit_states: Tuple[str, ...] = ()
@@ -93,6 +102,7 @@ class GqteashmdJobSpec:
     include_dynamics: bool = True
     molecule: Optional[Molecule] = None
     run_length: str = "time"
+    coordinates: Tuple[GeometryCoordinate, ...] = ()
 
     def value(self, name: str) -> str:
         return (self.values.get(name) or "").strip()
@@ -283,6 +293,84 @@ def parse_overrides(spec: GqteashmdJobSpec):
                 range_errors.append(problem)
         rows.append((row.stage, parsed))
     return rows, parse_errors, range_errors
+
+
+def parse_geometry(spec: GqteashmdJobSpec):
+    """([(kind, name, [atom numbers])], parse errors); rows with no name and no atoms are skipped,
+    a row that does not parse is left out of the list."""
+    rows: List[Tuple[str, str, List[int]]] = []
+    errors_: List[str] = []
+    for row in spec.coordinates:
+        name, text = row.name.strip(), row.atoms.strip()
+        if not name and not text:
+            continue
+        label = f"geometry.{row.kind}.{name}"
+        if row.kind not in gk.GEOMETRY_KINDS:
+            errors_.append(f"{label}: '{row.kind}' is not a coordinate kind (one of "
+                           f"{', '.join(gk.GEOMETRY_KINDS)})")
+            continue
+        atoms: List[int] = []
+        try:
+            for token in [t for t in re.split(r"[\s,]+", text) if t]:
+                if not re.fullmatch(r"[+-]?[0-9]+", token):
+                    raise ValueError
+                atoms.append(int(token))
+        except ValueError:
+            errors_.append(f"{label}: atom numbers must be integers (got '{text}')")
+            continue
+        rows.append((row.kind, name, atoms))
+    return rows, errors_
+
+
+def geometry_written(spec: GqteashmdJobSpec) -> List[Tuple[str, str, List[int]]]:
+    """The rows the file holds: gqteashmd's column order (bond, angle, dihedral, pyramid; input
+    order within a kind), a repeated name within a kind left out (the first stays)."""
+    rows = parse_geometry(spec)[0]
+    kept, seen = [], set()
+    for kind in gk.GEOMETRY_KINDS:
+        for row_kind, name, atoms in rows:
+            if row_kind == kind and (kind, name) not in seen:
+                seen.add((kind, name))
+                kept.append((kind, name, atoms))
+    return kept
+
+
+def _geometry_problems(spec: GqteashmdJobSpec) -> List[str]:
+    """gqteashmd's [geometry] rules (GeometrySection, ShmdConfig, GeometryStage.check_config)."""
+    rows, problems = parse_geometry(spec)
+    if not rows and not problems:
+        return []
+    molecule = spec.molecule
+    n_atoms = len(molecule.atoms) if molecule is not None else None
+    file_name = (Path(molecule.source).name if molecule is not None and molecule.source
+                 else "the geometry file")
+    seen = set()
+    for kind in gk.GEOMETRY_KINDS:
+        for row_kind, name, atoms in rows:
+            if row_kind != kind:
+                continue
+            label = f"geometry.{kind}.{name}"
+            if not re.fullmatch(gk.GEOMETRY_NAME, name):
+                problems.append(f"{label}: the name may contain only letters, digits, _ and -")
+            if len(atoms) != gk.GEOMETRY_ATOMS[kind]:
+                problems.append(f"{label} needs {gk.GEOMETRY_ATOMS[kind]} atom numbers, got "
+                                f"{len(atoms)}")
+            if any(a < 1 for a in atoms):
+                problems.append(f"{label}: atom numbers start at 1 (got {atoms})")
+            if len(set(atoms)) != len(atoms):
+                problems.append(f"{label}: an atom appears twice ({atoms})")
+            if (kind, name) in seen:
+                problems.append(f"{label} appears twice in [geometry.{kind}]")
+            seen.add((kind, name))
+            if n_atoms is not None:
+                beyond = [a for a in atoms if a > n_atoms]
+                if beyond:
+                    problems.append(f"{label}: atom {beyond[0]} does not exist; {file_name} has "
+                                    f"{n_atoms} atoms")
+    if not spec.include_dynamics:
+        problems.append("[geometry] needs a [dynamics] table: the geometry analysis reads the "
+                        "trajectories")
+    return problems
 
 
 def state_problems(name: str, states: Sequence[str]) -> List[str]:
@@ -591,6 +679,7 @@ def check(spec: GqteashmdJobSpec, *,
     if spec.include_dynamics:
         errors += _dynamics_problems(values, spec.molecule)
     errors += _other_problems(values)
+    errors += _geometry_problems(spec)
     errors += _molecule_problems(spec.molecule, values)
     directory_errors, directory_warnings = directory_problems(spec.value("project.directory"))
     errors += directory_errors
@@ -661,6 +750,7 @@ def toml_text(spec: GqteashmdJobSpec, stem: str) -> str:
         unparsable += window_errors
     rows, override_parse, _ = parse_overrides(spec)
     unparsable += override_parse
+    unparsable += parse_geometry(spec)[1]
     if unparsable:
         raise ValueError("\n".join(f"- {e}" for e in unparsable))
     method = values.get("electronic.method")
@@ -683,6 +773,14 @@ def toml_text(spec: GqteashmdJobSpec, stem: str) -> str:
             if line is not None:
                 out.append(line)
         out.append("")
+    coordinates = geometry_written(spec)
+    if coordinates:
+        out.append("[geometry]")
+        for kind, name, atoms in coordinates:
+            key = name if re.fullmatch(gk.GEOMETRY_NAME, name) else toml_string(name)
+            out.append(_line(f"{kind}.{key} = [{', '.join(str(a) for a in atoms)}]",
+                             gk.GEOMETRY_MEANING[kind]))
+        out.append("")
     return "\n".join(out).rstrip("\n") + "\n"
 
 
@@ -691,7 +789,7 @@ def toml_text(spec: GqteashmdJobSpec, stem: str) -> str:
 # ----------------------------------------------------------------------
 KNOWN_TABLES = ("project", "molecule", "resources", "execution", "workflow", "electronic",
                 "optimize", "frequencies", "sampling", "excitations", "selection", "dynamics",
-                "analysis")
+                "analysis", "geometry")
 _LIST_FIELDS = {"selection.states": "states", "analysis.fit_states": "fit_states",
                 "workflow.pause_after": "pause_after"}
 _EMPTY_LIST_MEANS = {"selection.states": "all excited singlets are candidates",
@@ -735,6 +833,7 @@ def read_toml_text(text: str, name: str = "the input") -> Reopened:
     lists: Dict[str, Tuple[str, ...]] = {"states": (), "fit_states": (), "pause_after": ()}
     window = ("", "")
     overrides: List[StageOverride] = []
+    coordinates: List[GeometryCoordinate] = []
     geometry: Optional[str] = None
     problems: List[str] = []
     version = gk.GQTEASHMD_VERSION
@@ -821,6 +920,25 @@ def read_toml_text(text: str, name: str = "the input") -> Reopened:
                     texts[key] = str(number)
             overrides.append(StageOverride(stage, **texts))
 
+    def read_coordinates(table: dict) -> None:
+        if not table:
+            problems.append("[geometry] lists no coordinate, which gqteashmd refuses; it is left "
+                            "out")
+        for kind, entries in table.items():
+            if kind not in gk.GEOMETRY_KINDS:
+                problems.append(f"[geometry] {kind} is not a gqteashmd {version} key")
+            elif not isinstance(entries, dict):
+                problems.append(f"[geometry] {kind} is not a table of coordinates; it is left out")
+            else:
+                for name, atoms in entries.items():
+                    if (isinstance(atoms, list) and atoms and all(
+                            isinstance(a, int) and not isinstance(a, bool) for a in atoms)):
+                        coordinates.append(GeometryCoordinate(
+                            kind, name, " ".join(str(a) for a in atoms)))
+                    else:
+                        problems.append(f"[geometry.{kind}] {name} = {atoms!r} is not a list of "
+                                        "integers; it is left out")
+
     if data.get("schema_version", 1) != 1:
         problems.append(f"schema_version = {data['schema_version']!r}: gqteashmd {version} reads "
                         "version 1 only")
@@ -830,7 +948,10 @@ def read_toml_text(text: str, name: str = "the input") -> Reopened:
         if table_name not in KNOWN_TABLES or not isinstance(table, dict):
             problems.append(f"'{table_name}' is not a gqteashmd {version} table")
             continue
-        read_table(table_name, table)
+        if table_name == "geometry":
+            read_coordinates(table)
+        else:
+            read_table(table_name, table)
     run_length = "time"
     dynamics = data.get("dynamics")
     if isinstance(dynamics, dict):
@@ -845,7 +966,7 @@ def read_toml_text(text: str, name: str = "the input") -> Reopened:
     spec = GqteashmdJobSpec(values=values, states=lists["states"], fit_states=lists["fit_states"],
                             pause_after=lists["pause_after"], window=window,
                             overrides=tuple(overrides), include_dynamics="dynamics" in data,
-                            run_length=run_length)
+                            run_length=run_length, coordinates=tuple(coordinates))
     return Reopened(spec, problems, geometry)
 
 
@@ -862,6 +983,8 @@ def comparable(spec: GqteashmdJobSpec) -> Dict[str, Any]:
     out["resources.stages"] = tuple(
         (stage, tuple(sorted((key, v) for key, v in parsed.items() if v is not None)))
         for stage, parsed in parse_overrides(spec)[0])
+    out["geometry"] = tuple((kind, name, tuple(atoms))
+                            for kind, name, atoms in geometry_written(spec))
     out["include_dynamics"] = spec.include_dynamics
     out["run_length"] = spec.run_length if spec.include_dynamics else None
     return out
