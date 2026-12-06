@@ -504,7 +504,7 @@ class TestWsl:
         args = gi.validate_command("wsl.exe", "OracleLinux_9_5", gi.DEFAULT_COMMAND,
                                    r"C:\runs\my water\w.toml")
         assert args == ["wsl.exe", "-d", "OracleLinux_9_5", "--exec", "bash", "-lc",
-                        'conda activate gqteashmd-0.4.0 && gqteashmd validate "$1"', "_",
+                        'conda activate gqteashmd-0.5.0 && gqteashmd validate "$1"', "_",
                         "/mnt/c/runs/my water/w.toml"]
         assert gi.validate_command("wsl.exe", "", "gqteashmd", r"C:\w.toml") == [
             "wsl.exe", "--exec", "bash", "-lc", 'gqteashmd validate "$1"', "_", "/mnt/c/w.toml"]
@@ -542,15 +542,15 @@ class TestWsl:
         assert "check the 'gqteashmd command' field" in result.text
 
     @pytest.mark.parametrize("stderr", [
-        b"\nEnvironmentNameNotFound: Could not find conda environment: gqteashmd-0.4.0\n"
+        b"\nEnvironmentNameNotFound: Could not find conda environment: gqteashmd-0.5.0\n"
         b"You can list all discoverable environments with `conda info --envs`.\n",
-        b"Could not find conda environment: gqteashmd-0.4.0\n",
+        b"Could not find conda environment: gqteashmd-0.5.0\n",
     ])
     def test_a_missing_conda_environment_adds_a_hint_naming_it(self, stderr):
         run, _ = self.fake_run(1, stderr=stderr)
         result = gi.run_validate("Oracle", gi.DEFAULT_COMMAND, r"C:\w.toml", run=run, exe="wsl.exe")
         assert not result.ok
-        assert "The conda environment 'gqteashmd-0.4.0' was not found" in result.text
+        assert "The conda environment 'gqteashmd-0.5.0' was not found" in result.text
         assert "'gqteashmd command' field" in result.text
 
     def test_timeout_and_no_wsl(self, monkeypatch):
@@ -633,6 +633,27 @@ GEOMETRY_WATER = (gi.GeometryCoordinate("bond", "OH1", "1 2"),
 
 def water_geometry(*coordinates, **fields):
     return gi.changed(shape("w", WATER_CIS), coordinates=tuple(coordinates), **fields)
+
+
+class TestGeometryStageName:
+    """The 0.5.0 pipeline ends ... dynamics, analysis, geometry."""
+
+    def test_the_stage_list_ends_with_geometry(self):
+        assert gk.STAGE_NAMES[-2:] == ("analysis", "geometry")
+
+    def test_geometry_is_accepted_for_pauses_and_overrides(self):
+        spec = gi.changed(shape("w", WATER_CIS), pause_after=("analysis", "geometry"),
+                          overrides=(gi.StageOverride("geometry", "", "2", ""),))
+        assert errors(spec) == []
+        data = tomllib.loads(gi.toml_text(spec, "w"))
+        assert data["workflow"]["pause_after"] == ["analysis", "geometry"]
+        assert data["resources"]["stages"]["geometry"] == {"threads_per_task": 2}
+        back = gi.read_toml_text(gi.toml_text(spec, "w"))
+        assert back.problems == [] and gi.comparable(back.spec) == gi.comparable(spec)
+
+    def test_an_unknown_stage_is_still_refused(self):
+        spec = gi.changed(shape("w", WATER_CIS), pause_after=("geometri",))
+        assert "workflow.pause_after: 'geometri' is not a stage" in errors(spec)
 
 
 class TestGeometryTable:

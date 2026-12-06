@@ -89,6 +89,9 @@ SHAPES = {
     "water_geometry": shape("water_geometry", WATER_CIS, coordinates=(
         gi.GeometryCoordinate("bond", "OH1", "1 2"), gi.GeometryCoordinate("bond", "OH2", "1 3"),
         gi.GeometryCoordinate("angle", "HOH", "2 1 3"))),
+    "pause_before_geometry": shape("pause_before_geometry", WATER_CIS, pause_after=("analysis",),
+                                   overrides=(gi.StageOverride("geometry", "", "1", ""),),
+                                   coordinates=(gi.GeometryCoordinate("bond", "OH1", "1 2"),)),
     "analysis_disabled": shape("analysis_disabled", {**WATER_CIS, "analysis.enabled": "false"}),
     "water_cis_n_steps": shape("water_cis_n_steps", {
         **WATER_CIS, "sampling.n_samples": "20", "selection.n_trajectories": "5",

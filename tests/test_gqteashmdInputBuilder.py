@@ -599,7 +599,7 @@ def test_the_help_text_explains_the_dynamics_switch_and_the_wsl_fields():
     from help import HelpGqteaWin
     text = " ".join(HelpGqteaWin.help_gqteashmd_input.split())
     for phrase in ("Include the [dynamics] table", "no [dynamics] table is written",
-                   "WSL distribution", "gqteashmd command", "gqteashmd-0.4.0",
+                   "WSL distribution", "gqteashmd command", "gqteashmd-0.5.0",
                    "the checks catch the rest", "total_cores and total_memory_mb"):
         assert phrase in text, phrase
     assert "offers only the combinations" not in text

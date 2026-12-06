@@ -19,7 +19,7 @@ INT, FLOAT, STR, PATH, BOOL, CHOICE = "int", "float", "str", "path", "bool", "ch
 GEOMETRY, STATES, STAGES, WINDOW = "geometry", "states", "stages", "window"
 
 STAGE_NAMES = ("prepare", "optimize", "frequencies", "sampling", "excitations", "selection",
-               "dynamics", "analysis")
+               "dynamics", "analysis", "geometry")
 # [geometry] (0.5.0): sub-tables bond, angle, dihedral, pyramid of name -> atom numbers (1-based);
 # not a table of fixed keys, so it is not in KEYS or TABLE_ORDER (gqteashmdInput writes it last)
 GEOMETRY_KINDS = ("bond", "angle", "dihedral", "pyramid")

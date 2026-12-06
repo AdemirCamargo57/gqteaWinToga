@@ -2641,8 +2641,8 @@ atom below 1, a repeated atom, a bad or repeated name and an atom beyond the loa
 
 Validate's fields (Advanced box of the first tab): WSL distribution chooses the WSL
 distribution that has gqteashmd; gqteashmd command is typed in WSL before 'validate <file>'.
-The default command activates the conda environment gqteashmd-0.4.0
-(conda activate gqteashmd-0.4.0 && gqteashmd): edit it to match your install.
+The default command activates the conda environment gqteashmd-0.5.0
+(conda activate gqteashmd-0.5.0 && gqteashmd): edit it to match your install.
 
 Open input... reads an existing gqteashmd .toml back into the form; keys it does not know and
 invalid values are listed, never dropped silently.

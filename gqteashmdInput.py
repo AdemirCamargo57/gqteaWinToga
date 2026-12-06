@@ -1087,7 +1087,7 @@ def read_toml_file(path) -> Reopened:
 # ----------------------------------------------------------------------
 # The optional check with the real gqteashmd through WSL (spec section 4)
 # ----------------------------------------------------------------------
-DEFAULT_COMMAND = "conda activate gqteashmd-0.4.0 && gqteashmd"
+DEFAULT_COMMAND = "conda activate gqteashmd-0.5.0 && gqteashmd"
 DEFAULT_DISTRIBUTION = "(default distribution)"
 VALIDATE_TIMEOUT_S = 60
 COMMAND_HINT = ("The gqteashmd command was not found: check the 'gqteashmd command' field (for "
