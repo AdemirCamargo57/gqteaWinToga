@@ -921,9 +921,7 @@ def read_toml_text(text: str, name: str = "the input") -> Reopened:
             overrides.append(StageOverride(stage, **texts))
 
     def read_coordinates(table: dict) -> None:
-        if not table:
-            problems.append("[geometry] lists no coordinate, which gqteashmd refuses; it is left "
-                            "out")
+        counted = 0
         for kind, entries in table.items():
             if kind not in gk.GEOMETRY_KINDS:
                 problems.append(f"[geometry] {kind} is not a gqteashmd {version} key")
@@ -931,13 +929,17 @@ def read_toml_text(text: str, name: str = "the input") -> Reopened:
                 problems.append(f"[geometry] {kind} is not a table of coordinates; it is left out")
             else:
                 for name, atoms in entries.items():
-                    if (isinstance(atoms, list) and atoms and all(
+                    counted += 1
+                    if (isinstance(atoms, list) and all(
                             isinstance(a, int) and not isinstance(a, bool) for a in atoms)):
                         coordinates.append(GeometryCoordinate(
                             kind, name, " ".join(str(a) for a in atoms)))
                     else:
                         problems.append(f"[geometry.{kind}] {name} = {atoms!r} is not a list of "
                                         "integers; it is left out")
+        if counted == 0:
+            problems.append("[geometry] lists no coordinate, which gqteashmd refuses; it is left "
+                            "out")
 
     if data.get("schema_version", 1) != 1:
         problems.append(f"schema_version = {data['schema_version']!r}: gqteashmd {version} reads "

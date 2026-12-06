@@ -29,8 +29,8 @@ GEOMETRY_MEANING = {
     "bond": "the distance of two atoms, in angstrom",
     "angle": "the angle at the middle atom, 0 to 180 degrees",
     "dihedral": "the signed torsion of four atoms in (-180, 180] degrees",
-    "pyramid": "the centre atom first, then its 3 neighbours: how far the centre sits out of "
-               "their plane, in degrees",
+    "pyramid": "centre atom first, then its 3 neighbours: the angle of the bond to the first "
+               "neighbour with the plane of the centre and the other two, signed, in degrees",
 }
 TABLE_ORDER = ("project", "molecule", "resources", "resources.stages", "execution", "workflow",
                "electronic", "electronic.casscf", "optimize", "frequencies", "sampling",

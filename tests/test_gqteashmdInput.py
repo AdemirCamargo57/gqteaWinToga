@@ -656,6 +656,48 @@ class TestGeometryStageName:
         assert "workflow.pause_after: 'geometri' is not a stage" in errors(spec)
 
 
+class TestGeometryReview:
+    def test_the_per_kind_comments_are_pinned(self):
+        assert gk.GEOMETRY_MEANING == {
+            "bond": "the distance of two atoms, in angstrom",
+            "angle": "the angle at the middle atom, 0 to 180 degrees",
+            "dihedral": "the signed torsion of four atoms in (-180, 180] degrees",
+            "pyramid": "centre atom first, then its 3 neighbours: the angle of the bond to the "
+                       "first neighbour with the plane of the centre and the other two, signed, "
+                       "in degrees"}
+        text = gi.toml_text(water_geometry(gi.GeometryCoordinate("bond", "B", "1 2"),
+                                           gi.GeometryCoordinate("pyramid", "P", "1 2 3 2")), "w")
+        assert f"bond.B = [1, 2]".ljust(40) + "  # " + gk.GEOMETRY_MEANING["bond"] in text
+        assert gk.GEOMETRY_MEANING["pyramid"] in text
+
+    @pytest.mark.parametrize("table", ["[geometry.bond]\n", "[geometry]\nbond = {}\n",
+                                       "[geometry]\n[geometry.angle]\n[geometry.bond]\n"])
+    def test_empty_tables_read_with_the_empty_problem(self, table):
+        back = gi.read_toml_text("[dynamics]\ntmax_fs = 10\n" + table)
+        assert back.spec.coordinates == ()
+        assert ("[geometry] lists no coordinate, which gqteashmd refuses; it is left out"
+                in back.problems)
+
+    def test_an_empty_atom_list_is_kept_for_the_check(self):
+        back = gi.read_toml_text("[dynamics]\ntmax_fs = 10\n[geometry]\nbond.CC = []\n")
+        assert back.problems == []
+        assert back.spec.coordinates == (gi.GeometryCoordinate("bond", "CC", ""),)
+        spec = gi.changed(shape("w", WATER_CIS), coordinates=back.spec.coordinates)
+        assert "geometry.bond.CC needs 2 atom numbers, got 0" in errors(spec)
+        assert tomllib.loads(gi.toml_text(spec, "w"))["geometry"]["bond"]["CC"] == []
+
+    def test_a_quoted_name_round_trips(self):
+        spec = water_geometry(gi.GeometryCoordinate("bond", "O H.1", "1 2"))
+        text = gi.toml_text(spec, "w")
+        assert 'bond."O H.1" = [1, 2]' in text
+        back = gi.read_toml_text(text)
+        assert back.problems == [] and back.spec.coordinates == spec.coordinates
+        assert gi.comparable(back.spec) == gi.comparable(spec)
+        assert gi.toml_text(back.spec, "w") == text
+        assert ("geometry.bond.O H.1: the name may contain only letters, digits, _ and -"
+                in errors(spec))
+
+
 class TestGeometryTable:
     """[geometry] (gqteashmd 0.5.0): named bonds, angles, dihedrals and pyramids by atom number."""
 

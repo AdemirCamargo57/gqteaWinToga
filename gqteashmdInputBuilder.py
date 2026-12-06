@@ -59,7 +59,8 @@ GEOMETRY_HINT = (
     "atom, then its 3 neighbours; the angle of the bond to the first neighbour with the plane of "
     "the centre and the other two. "
     "The averages of dihedrals and pyramids use the absolute value. No rows = no [geometry] "
-    "table (needs [dynamics]).")
+    "table. [geometry] needs the [dynamics] table: with Dynamics off the rows stay editable so you "
+    "can remove them, and the checks report them as an error.")
 TRIPLET_NOTE = ("With triplets, gqteashmd's dynamics needs coupling = overlap, "
                 "gradient_transformation = none, hopping sharc or none and ekin_correction = "
                 "parallel_vel (PySCF 2.14 gives no couplings between two triplets); the other "

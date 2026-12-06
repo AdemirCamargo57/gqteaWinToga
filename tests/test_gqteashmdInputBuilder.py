@@ -300,6 +300,29 @@ class TestGeometryRows:
         assert "problem" in ui.status_label.text
 
 
+class TestGeometryWithoutDynamics:
+    def test_rows_stay_editable_and_nothing_is_disabled(self, tmp_path):
+        ui = make_ui(tmp_path)
+        ui.molecule = WATER
+        ui.add_geometry_row(None)
+        ui.geometry_rows[0].atoms.value = "1 2"
+        change(ui, "dynamics_switch", False)
+        row = ui.geometry_rows[0]
+        assert row.kind.enabled and row.name.enabled and row.atoms.enabled
+        ui.remove_geometry_row(None)                       # removing still works
+        assert ui.geometry_rows == [] and ui.geometry_box.children == []
+        assert "[geometry] needs the [dynamics] table" in gb.GEOMETRY_HINT
+        assert "stay editable" in gb.GEOMETRY_HINT
+
+    def test_a_geometry_error_never_gets_the_disabled_hint(self):
+        spec = gi.changed(gi.defaults(cores=8), molecule=WATER, include_dynamics=False,
+                          coordinates=(gi.GeometryCoordinate("bond", "B", "1 2"),))
+        errors = gi.check(spec, machine=(None, None)).errors
+        assert any("[geometry] needs a [dynamics] table" in e for e in errors)
+        text = gb.GqteashmdInputBuilderUI._error_lines(spec, errors)
+        assert gb.DISABLED_HINT not in text and "[geometry] needs a [dynamics] table" in text
+
+
 class TestFilesAndActions:
     def test_apply_geometry_fills_name_folder_and_charge(self, tmp_path):
         ui = make_ui(tmp_path)
